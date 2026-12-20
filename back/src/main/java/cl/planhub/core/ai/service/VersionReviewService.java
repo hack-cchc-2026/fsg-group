@@ -6,10 +6,12 @@ import cl.planhub.core.plan.dto.RevisionView;
 import cl.planhub.core.plan.service.PlanService;
 import cl.planhub.core.project.service.ProjectService;
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,18 +34,27 @@ public class VersionReviewService {
     private final ProjectService projects;
     private final CollaborationService comments;
     private final AgentClient agent;
+    private final BatchProgress batches;
     private final AnalysisRepository jobs;
     private final ReviewRepository reviews;
     private final ObjectMapper json;
     private final long maxBytes;
 
+    @Autowired
     public VersionReviewService(PlanService plans, ProjectService projects, CollaborationService comments,
                                 AgentClient agent, AnalysisRepository jobs, ReviewRepository reviews,
                                 ObjectMapper json, @Value("${planhub.ai.max-bytes}") long maxBytes) {
+        this(plans, projects, comments, agent, jobs, reviews, json, maxBytes, Clock.systemUTC());
+    }
+
+    VersionReviewService(PlanService plans, ProjectService projects, CollaborationService comments,
+                         AgentClient agent, AnalysisRepository jobs, ReviewRepository reviews,
+                         ObjectMapper json, long maxBytes, Clock clock) {
         this.plans = plans;
         this.projects = projects;
         this.comments = comments;
         this.agent = agent;
+        this.batches = new BatchProgress(agent, clock);
         this.jobs = jobs;
         this.reviews = reviews;
         this.json = json;
@@ -128,7 +139,7 @@ public class VersionReviewService {
         if (!agent.configured()) return;
         for (var review : reviews.findByStateIn(ACTIVE)) {
             try {
-                refresh(review);
+                if (!refresh(review)) continue;
             } catch (ResponseStatusException failure) {
                 if (failure.getStatusCode().value() == 410) review.state = "lost";
                 review.warning = failure.getReason();
@@ -144,23 +155,22 @@ public class VersionReviewService {
         }
     }
 
-    private void refresh(VersionReview review) {
+    private boolean refresh(VersionReview review) {
         if (review.documentJson == null) {
-            var progress = agent.status(review.batchId);
+            var result = batches.status(review.batchId, review.progressJson, review.createdAt);
+            if (result.isEmpty()) return false;
+            var progress = result.get();
             String state = progress.path("status").asString("");
-            if (!review.batchId.equals(progress.path("batch_id").asString("")) ||
-                !Set.of("queued", "running", "completed", "partial", "failed").contains(state))
-                throw new IllegalStateException("Lote inesperado");
             review.warning = null;
             review.progressJson = progress.toString();
             if (state.equals("failed")) {
                 review.state = "failed";
                 review.warning = "El agente no pudo leer el PDF.";
-                return;
+                return true;
             }
             if (!state.equals("completed") && !state.equals("partial")) {
                 review.state = state;
-                return;
+                return true;
             }
             review.state = "archiving";
             JsonNode doc = agent.document(review.agentDocumentId);
@@ -177,6 +187,7 @@ public class VersionReviewService {
         }
         compare(review);
         review.state = "ready";
+        return true;
     }
 
     private void compare(VersionReview review) {

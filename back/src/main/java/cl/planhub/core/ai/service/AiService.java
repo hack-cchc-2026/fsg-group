@@ -150,7 +150,46 @@ public class AiService {
         throw pending();
     }
 
+    private List<ChatRequest.Turn> chatHistory(List<ChatRequest.Turn> turns) {
+        if (turns == null) return List.of();
+        int length = 0;
+        for (int i = 0; i < turns.size(); i++) {
+            var turn = turns.get(i);
+            String expected = i % 2 == 0 ? "user" : "assistant";
+            if (turns.size() % 2 != 0 || !expected.equals(turn.role()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Historial de conversación inválido");
+            length += turn.text().length();
+        }
+        int start = 0;
+        while (length > 6000) {
+            length -= turns.get(start).text().length() + turns.get(start + 1).text().length();
+            start += 2;
+        }
+        return turns.subList(start, turns.size());
+    }
+
+    private JsonNode chatEvidence(JsonNode sheet) {
+        var cited = new HashSet<String>();
+        for (JsonNode finding : sheet.path("findings")) {
+            for (JsonNode id : finding.path("evidence_ids")) cited.add(id.asString());
+        }
+        var evidence = json.createArrayNode();
+        for (JsonNode source : sheet.path("evidence")) {
+            if (!cited.contains(source.path("id").asString(""))) continue;
+            var item = evidence.addObject();
+            item.set("id", source.get("id"));
+            if (source.has("region")) item.set("region", source.get("region"));
+            var line = source.path("raw_value").asString("").lines().findFirst().orElse("");
+            int length = Math.min(80, line.codePointCount(0, line.length()));
+            item.put("raw_value", line.substring(0, line.offsetByCodePoints(0, length)));
+            var tag = source.path("fields").path("tag");
+            if (tag.isString()) item.putObject("fields").set("tag", tag);
+        }
+        return evidence;
+    }
+
     public JsonNode chat(String user, ChatRequest question) {
+        var history = chatHistory(question.history());
         UUID plan = question.planId();
         UUID version = question.versionId();
         if (version == null) {
@@ -161,10 +200,26 @@ public class AiService {
         var sheet = extraction(load(plan, version, user), page);
         Map<String,Object> payload = new HashMap<>();
         payload.put("question", question.message());
+        payload.put("history", history);
         // Solo las propiedades de Sheet. No reenviar OCR, imágenes ni datos de cuenta.
         var context = json.createObjectNode();
-        for (String field : List.of("page_id","page","source_sha256","tables","occurrences","findings","incomplete_regions")) {
+        for (String field : List.of("page_id","page","source_sha256","tables","occurrences","findings",
+                                    "incomplete_regions","title","document_type","counts")) {
             if (sheet.has(field)) context.set(field, sheet.get(field));
+        }
+        if (sheet.path("evidence").isArray()) context.set("evidence", chatEvidence(sheet));
+        if (sheet.path("review").isObject()) {
+            var review = json.createObjectNode();
+            var repairs = json.createArrayNode();
+            for (JsonNode repair : sheet.path("review").path("repairs")) {
+                var item = json.createObjectNode();
+                for (String field : List.of("evidence_id","region","kind","value","changed","note","requires_confirmation")) {
+                    if (repair.has(field)) item.set(field, repair.get(field));
+                }
+                repairs.add(item);
+            }
+            review.set("repairs", repairs);
+            context.set("review", review);
         }
         payload.put("extraction", context);
         if (question.focusTag() != null) payload.put("focus_tag", question.focusTag());

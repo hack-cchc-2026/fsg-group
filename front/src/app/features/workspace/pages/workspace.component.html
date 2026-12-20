@@ -27,7 +27,7 @@
         @if (railMenu() === 'favorites') {
           <div class="menu rail-menu" role="menu" (click)="$event.stopPropagation()">
             <p class="menu-title">Planos favoritos</p>
-            @for (favorite of favorites(); track favorite.id) {
+            @for (favorite of sortedFavorites(); track favorite.id) {
               <button type="button" role="menuitem" [disabled]="busy()" (click)="closeMenus(); openFavorite(favorite)"><app-icon name="file-text" [size]="18" /><span>{{ favorite.name }}</span></button>
             } @empty { <p class="hint">Marca un plano con la estrella para tenerlo siempre a mano.</p> }
           </div>
@@ -42,7 +42,25 @@
 
     <main class="main">
       <header class="header">
-        <h1>{{ screen() === 'users' ? 'Usuarios' : 'Proyectos' }}</h1>
+        <div class="location">
+          <nav class="crumbs" aria-label="Ubicación">
+            @if (screen() === 'users') {
+              <a routerLink="/projects"><app-icon name="house" [size]="16" /> Inicio</a>
+              <app-icon name="chevron-right" [size]="14" /><span>Administración</span>
+            } @else if (project(); as current) {
+              <a routerLink="/projects"><app-icon name="house" [size]="16" /> Proyectos</a>
+              @if (parentProject(); as parent) {
+                <app-icon name="chevron-right" [size]="14" /><a [routerLink]="['/projects', parent.id]">{{ parent.name }}</a>
+              }
+              @if (selected()) {
+                <app-icon name="chevron-right" [size]="14" /><a [routerLink]="['/projects', current.id]">{{ current.name }}</a>
+              }
+            } @else {
+              <app-icon name="house" [size]="16" /><span>Inicio</span>
+            }
+          </nav>
+          <h1>{{ screen() === 'users' ? 'Usuarios' : (selected()?.name ?? project()?.name ?? 'Proyectos') }}</h1>
+        </div>
         <div class="user-pill"><span class="avatar" aria-hidden="true">{{ profile.username.charAt(0) }}</span><span class="user-name">{{ profile.username }}<small>{{ profile.administrator ? 'Administrador' : 'Miembro' }}</small></span></div>
         <button type="button" class="icon-btn" aria-label="Cerrar sesión" title="Cerrar sesión" [disabled]="busy()" (click)="logout()"><app-icon name="log-out" /></button>
       </header>
@@ -105,7 +123,16 @@
                   </div>
                 } @empty {
                   @if (!userListLoading()) {
-                    <div class="empty"><span class="empty-icon"><app-icon name="users" [size]="26" /></span><strong>Sin cuentas que coincidan</strong><p>Prueba con otro nombre o correo, o limpia los filtros para ver todas las cuentas.</p></div>
+                    <div class="empty">
+                      <span class="empty-icon"><app-icon name="users" [size]="26" /></span>
+                      @if (userSearch() || userRoleFilter() !== 'all' || userStatusFilter() !== 'all') {
+                        <strong>Ninguna cuenta coincide con los filtros.</strong>
+                        <button type="button" class="btn secondary small" (click)="clearUserFilters()">Limpiar filtros</button>
+                      } @else {
+                        <strong>Todavía no hay cuentas.</strong>
+                        <button type="button" class="btn secondary small" (click)="usersTab.set('create')">Crear usuario</button>
+                      }
+                    </div>
                   }
                 }
               </div>
@@ -141,29 +168,23 @@
           </div>
         </section>
       } @else if (project(); as current) {
-        <nav class="crumbs" aria-label="Ubicación">
-          <a routerLink="/projects"><app-icon name="house" [size]="16" /> Proyectos</a>
-          @if (parentProject(); as parent) { <app-icon name="chevron-right" [size]="14" /><a [routerLink]="['/projects', parent.id]">{{ parent.name }}</a> }
-          <app-icon name="chevron-right" [size]="14" />
-          @if (selected(); as plan) {
-            <a [routerLink]="['/projects', current.id]">{{ current.name }}</a><app-icon name="chevron-right" [size]="14" /><span class="here" aria-current="page">{{ plan.name }}</span>
-          } @else { <span class="here" aria-current="page">{{ current.name }}</span> }
-        </nav>
-
         @if (selected(); as plan) {
-          <section class="hero">
-            <span class="hero-tile" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>
+          <section class="hero" id="plan-details">
+            <span class="hero-tile" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true"><app-icon name="file-text" [size]="24" /></span>
             <div class="hero-body">
-              <h2>{{ plan.name }}</h2>
-              @if (plan.description) { <p class="hero-text">{{ plan.description }}</p> }
+              <p class="hero-text">{{ plan.description || 'Este plano aún no tiene descripción.' }}</p>
               <dl class="meta">
-                <div class="meta-item"><dt><app-icon name="folder" [size]="16" /> Carpeta</dt><dd>{{ current.name }}</dd></div>
-                <div class="meta-item"><dt><app-icon name="layers" [size]="16" /> Versiones</dt><dd>{{ plan.revisionCount }} de 5</dd></div>
-                <div class="meta-item"><dt><app-icon name="sparkles" [size]="16" /> Análisis de Hestia</dt><dd>{{ analysisLabel() }}</dd></div>
-                <div class="meta-item"><dt><app-icon name="message-square-text" [size]="16" /> Comentarios</dt><dd>{{ comments().length }}</dd></div>
+                <div class="meta-item"><dt><app-icon name="layers" [size]="16" /> Versión vigente</dt><dd>{{ latestVersion()?.number ?? 'Sin versión' }}</dd></div>
+                <div class="meta-item">
+                  <dt><app-icon name="sparkles" [size]="16" /> Hestia</dt>
+                  <dd>{{ analysisLabel() }}@if (latestAnalysis()?.progress?.pending_reviews; as pending) { · {{ pending }} {{ pending === 1 ? 'pendiente' : 'pendientes' }} }</dd>
+                </div>
               </dl>
             </div>
             <div class="hero-actions">
+              @if (current.canEditDocuments) {
+                <button type="button" class="btn secondary small edit-plan" [attr.aria-label]="editingPlan() ? 'Cancelar edición' : 'Editar plano'" [attr.aria-expanded]="editingPlan()" [disabled]="busy()" (click)="togglePlanEditor(plan)"><app-icon name="square-pen" [size]="18" /><span>{{ editingPlan() ? 'Cancelar' : 'Editar' }}</span></button>
+              }
               <button type="button" class="icon-btn star" [attr.aria-pressed]="isFavorite()" [attr.aria-label]="isFavorite() ? 'Quitar de favoritos' : 'Guardar en favoritos'" [title]="isFavorite() ? 'Quitar de favoritos' : 'Guardar en favoritos'" [disabled]="busy()" (click)="toggleFavorite()"><app-icon name="star" /></button>
               <button type="button" class="icon-btn" aria-label="Compartir plano" title="Compartir" [disabled]="busy()" (click)="openShare(plan)"><app-icon name="share-2" /></button>
               @if (current.canManage) {
@@ -171,6 +192,13 @@
               }
               <button type="button" class="btn" [disabled]="busy() || !pdfRevisions().length" (click)="selectPlan(plan)"><app-icon name="scan-search" [size]="18" /> Abrir visor</button>
             </div>
+            @if (editingPlan() && current.canEditDocuments) {
+              <form class="card form plan-editor" (ngSubmit)="updatePlan()">
+                <label class="field">Nombre<input name="planName" [(ngModel)]="planName" maxlength="100" required></label>
+                <label class="field">Descripción<textarea name="planDescription" [(ngModel)]="planDescription" maxlength="500"></textarea></label>
+                <div class="actions"><button class="btn small" [disabled]="busy() || !planName.trim()">Guardar cambios</button></div>
+              </form>
+            }
           </section>
 
           <section class="tabbed">
@@ -214,109 +242,97 @@
                   </form>
                 }
               } @else {
-                <div class="split">
-                  <div class="stack">
-                    @if (current.canEditDocuments) {
-                      <form class="card form" (ngSubmit)="updatePlan()">
-                        <div class="card-head"><app-icon name="file-text" /><h3>Detalles</h3></div>
-                        <label class="field">Nombre<input name="planName" [(ngModel)]="planName" maxlength="100" required></label>
-                        <label class="field">Descripción<textarea name="planDescription" [(ngModel)]="planDescription" maxlength="500"></textarea></label>
-                        <div class="actions"><button class="btn small" [disabled]="busy() || !planName.trim()">Guardar cambios</button></div>
-                      </form>
-                      @if (review(); as proposal) {
-                        <section class="card ai-card form" id="new-version" aria-labelledby="review-title">
-                          <div class="card-head"><app-icon name="git-compare" /><h3 id="review-title">Versión en revisión</h3>
-                            @if (reviewRunning()) { <span class="chip ai">Hestia leyendo</span> }
-                            @else if (reviewStatus(); as status) { <span class="chip" [class.ai]="status.tone === 'ai'" [class.warn]="status.tone === 'warn'" [class.ok]="status.tone === 'ok'">{{ status.label }}</span> }
-                            @else { <span class="chip warn">Sin comparación</span> }
-                          </div>
-                          <div class="proposal">
-                            <span class="tile-icon tile-pdf" aria-hidden="true">PDF</span>
-                            <span class="row-text"><strong>{{ proposal.filename }}</strong><small>{{ proposal.message }}</small></span>
-                          </div>
-                          @if (reviewRunning()) {
-                            <div class="bar busy" role="progressbar" aria-label="Avance de la lectura del PDF" [attr.aria-valuenow]="proposal.progress?.progress ?? 0" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="proposal.progress?.progress || 6"></i></div>
-                            <p class="hint" role="status">Hestia lee el PDF y lo compara con la versión {{ reviewBase()?.number ?? 'vigente' }}. La versión todavía no existe: se crea cuando la confirmes.</p>
-                            @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }}</p> }
-                            <div class="actions"><button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button></div>
-                          } @else {
-                            @if (proposal.comparison; as comparison) {
-                              <div class="totals" aria-label="Resumen de cambios">
-                                @if (reviewRevisions()) { <span class="chip">{{ reviewRevisions() }}</span> }
-                                @if (comparison.totals.added) { <span class="chip ok">{{ comparison.totals.added }} {{ comparison.totals.added === 1 ? 'nuevo' : 'nuevos' }}</span> }
-                                @if (comparison.totals.removed) { <span class="chip bad">{{ comparison.totals.removed }} {{ comparison.totals.removed === 1 ? 'eliminado' : 'eliminados' }}</span> }
-                                @if (comparison.totals.modified) { <span class="chip">{{ comparison.totals.modified }} {{ comparison.totals.modified === 1 ? 'modificado' : 'modificados' }}</span> }
-                                @if (comparison.totals.uncertain) { <span class="chip warn">{{ comparison.totals.uncertain }} por verificar</span> }
-                              </div>
-                              @for (check of comparison.checks; track check.code + check.page) {
-                                <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ check.text }}</span></p>
-                              }
-                              @if (reviewGroups().length) {
-                                <div class="delta-groups">
-                                  @for (group of reviewGroups(); track group.title) {
-                                    <div class="delta-group">
-                                      <h4>{{ group.title }}</h4>
-                                      @for (change of group.items; track $index) {
-                                        <div class="delta" [class.doubt]="change.origin === 'reading'">
-                                          <span class="delta-kind" [class.added]="change.kind === 'added'" [class.removed]="change.kind === 'removed'" [title]="changeKinds[change.kind].label"><app-icon [name]="changeKinds[change.kind].icon" [size]="16" /></span>
-                                          <p><span class="sr-only">{{ changeKinds[change.kind].label }}: </span>{{ change.text }}</p>
-                                          @if (change.origin === 'reading') { <span class="chip warn">Por verificar</span> }
-                                        </div>
-                                      }
-                                    </div>
-                                  }
-                                </div>
-                                @if (comparison.changes.length > 8) {
-                                  <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllChanges()" (click)="showAllChanges.set(!showAllChanges())">{{ showAllChanges() ? 'Ver menos' : 'Ver los ' + comparison.changes.length + ' cambios' }}</button>
-                                }
-                              } @else if (comparison.status !== 'identical') {
-                                <p class="hint">Hestia no encontró cambios en la viñeta, las tablas, las etiquetas del dibujo ni las discrepancias.</p>
-                              }
-                            } @else {
-                              <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ proposal.warning || 'Hestia no pudo leer el PDF.' }} Puedes crear la versión sin comparación o descartarla.</span></p>
-                            }
-                            <label class="field">Observación para la nueva versión
-                              <textarea name="reviewObservation" rows="8" maxlength="1900" [ngModel]="reviewObservation()" (ngModelChange)="reviewObservation.set($event)" placeholder="Escribe una observación sobre los cambios (opcional)"></textarea>
-                              <span class="hint">@if (proposal.comparison) { Hestia la redactó con la comparación. Edítala si hace falta: queda como comentario de la versión. {{ proposal.comparison.scope }} } @else { Queda como comentario de la versión. }</span>
-                            </label>
-                            <div class="actions">
-                              <button type="button" class="btn small" [disabled]="busy()" (click)="confirmReview()"><app-icon name="check" [size]="16" /> {{ reviewBase() ? 'Confirmar y crear versión ' + (reviewBase()!.number + 1) : 'Confirmar y crear versión' }}</button>
-                              <button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button>
+                <div class="stack">
+                  @if (current.canEditDocuments) {
+                    @if (review(); as proposal) {
+                      <section class="card ai-card form" id="new-version" aria-labelledby="review-title">
+                        <div class="card-head"><app-icon name="git-compare" /><h3 id="review-title">Versión en revisión</h3>
+                          @if (reviewRunning()) { <span class="chip ai">Hestia leyendo</span> }
+                          @else if (reviewStatus(); as status) { <span class="chip" [class.ai]="status.tone === 'ai'" [class.warn]="status.tone === 'warn'" [class.ok]="status.tone === 'ok'">{{ status.label }}</span> }
+                          @else { <span class="chip warn">Sin comparación</span> }
+                        </div>
+                        <div class="proposal">
+                          <span class="tile-icon tile-pdf" aria-hidden="true">PDF</span>
+                          <span class="row-text"><strong>{{ proposal.filename }}</strong><small>{{ proposal.message }}</small></span>
+                        </div>
+                        @if (reviewRunning()) {
+                          <div class="bar busy" role="progressbar" aria-label="Avance de la lectura del PDF" [attr.aria-valuenow]="proposal.progress?.progress ?? 0" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="proposal.progress?.progress || 6"></i></div>
+                          <p class="hint" role="status">Hestia lee el PDF y lo compara con la versión {{ reviewBase()?.number ?? 'vigente' }}. La versión todavía no existe: se crea cuando la confirmes.</p>
+                          @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }}</p> }
+                          <div class="actions"><button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button></div>
+                        } @else {
+                          @if (proposal.comparison; as comparison) {
+                            <div class="totals" aria-label="Resumen de cambios">
+                              @if (reviewRevisions()) { <span class="chip">{{ reviewRevisions() }}</span> }
+                              @if (comparison.totals.added) { <span class="chip ok">{{ comparison.totals.added }} {{ comparison.totals.added === 1 ? 'nuevo' : 'nuevos' }}</span> }
+                              @if (comparison.totals.removed) { <span class="chip bad">{{ comparison.totals.removed }} {{ comparison.totals.removed === 1 ? 'eliminado' : 'eliminados' }}</span> }
+                              @if (comparison.totals.modified) { <span class="chip">{{ comparison.totals.modified }} {{ comparison.totals.modified === 1 ? 'modificado' : 'modificados' }}</span> }
+                              @if (comparison.totals.uncertain) { <span class="chip warn">{{ comparison.totals.uncertain }} por verificar</span> }
                             </div>
+                            @for (check of comparison.checks; track check.code + check.page) {
+                              <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ check.text }}</span></p>
+                            }
+                            @if (reviewGroups().length) {
+                              <div class="delta-groups">
+                                @for (group of reviewGroups(); track group.title) {
+                                  <div class="delta-group">
+                                    <h4>{{ group.title }}</h4>
+                                    @for (change of group.items; track $index) {
+                                      <div class="delta" [class.doubt]="change.origin === 'reading'">
+                                        <span class="delta-kind" [class.added]="change.kind === 'added'" [class.removed]="change.kind === 'removed'" [title]="changeKinds[change.kind].label"><app-icon [name]="changeKinds[change.kind].icon" [size]="16" /></span>
+                                        <p><span class="sr-only">{{ changeKinds[change.kind].label }}: </span>{{ change.text }}</p>
+                                        @if (change.origin === 'reading') { <span class="chip warn">Por verificar</span> }
+                                      </div>
+                                    }
+                                  </div>
+                                }
+                              </div>
+                              @if (comparison.changes.length > 8) {
+                                <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllChanges()" (click)="showAllChanges.set(!showAllChanges())">{{ showAllChanges() ? 'Ver menos' : 'Ver los ' + comparison.changes.length + ' cambios' }}</button>
+                              }
+                            } @else if (comparison.status !== 'identical') {
+                              <p class="hint">Hestia no encontró cambios en la viñeta, las tablas, las etiquetas del dibujo ni las discrepancias.</p>
+                            }
+                          } @else {
+                            <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ proposal.warning || 'Hestia no pudo leer el PDF.' }} Puedes crear la versión sin comparación o descartarla.</span></p>
                           }
-                        </section>
-                      } @else {
-                        <form class="card form" id="new-version" (ngSubmit)="upload(fileInput)">
-                          <div class="card-head"><app-icon name="file-up" /><h3>Nueva versión</h3><span class="chip">{{ plan.revisionCount }} de 5</span></div>
-                          @if (plan.revisionCount >= 5) { <p class="hint">Este plano ya tiene el máximo de 5 versiones.</p> }
-                          <label class="dropzone" [class.filled]="!!file">
-                            <span class="dropzone-icon"><app-icon name="cloud-upload" /></span>
-                            <strong>{{ file?.name || 'Seleccionar PDF' }}</strong>
-                            <span class="hint">Archivo PDF de hasta 10 GB</span>
-                            <input #fileInput type="file" accept=".pdf,application/pdf" aria-label="Archivo PDF de la nueva versión" [disabled]="plan.revisionCount >= 5" (change)="chooseFile($event)">
+                          <label class="field">Observación para la nueva versión
+                            <textarea name="reviewObservation" rows="8" maxlength="1900" [ngModel]="reviewObservation()" (ngModelChange)="reviewObservation.set($event)" placeholder="Escribe una observación sobre los cambios (opcional)"></textarea>
+                            <span class="hint">@if (proposal.comparison) { Hestia la redactó con la comparación. Edítala si hace falta: queda como comentario de la versión. {{ proposal.comparison.scope }} } @else { Queda como comentario de la versión. }</span>
                           </label>
-                          <label class="field">Descripción del cambio<input name="revisionMessage" [(ngModel)]="revisionMessage" maxlength="250" required [disabled]="plan.revisionCount >= 5"></label>
-                          <label class="check"><input type="checkbox" name="reviewRevision" [(ngModel)]="reviewRevision" [disabled]="busy() || plan.revisionCount >= 5 || !baseAnalyzed()">
-                            <span>Revisar los cambios con Hestia antes de confirmar
-                              <small>@if (baseAnalyzed() === false) { Analiza primero la versión vigente para que Hestia pueda compararla. } @else { Hestia lee el PDF, lo compara con la versión vigente y redacta una observación. La versión se crea cuando la confirmas. Consume API. }</small></span>
-                          </label>
-                          @if (!reviewRevision) {
-                            <label class="check"><input type="checkbox" name="analyzeRevision" [(ngModel)]="analyzeRevision" [disabled]="busy() || plan.revisionCount >= 5">
-                              <span>Analizar esta versión con Hestia<small>Envía el PDF al agente y consume API.</small></span>
-                            </label>
-                          }
-                          @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }} <button type="button" class="link" (click)="reloadReview()">Reintentar</button></p> }
-                          <div class="actions"><button class="btn small" [disabled]="busy() || plan.revisionCount >= 5 || !file || !revisionMessage.trim()">{{ reviewRevision ? 'Enviar a revisión' : analyzeRevision ? 'Guardar y analizar' : 'Guardar versión' }}</button></div>
-                        </form>
-                      }
+                          <div class="actions">
+                            <button type="button" class="btn small" [disabled]="busy()" (click)="confirmReview()"><app-icon name="check" [size]="16" /> {{ reviewBase() ? 'Confirmar y crear versión ' + (reviewBase()!.number + 1) : 'Confirmar y crear versión' }}</button>
+                            <button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button>
+                          </div>
+                        }
+                      </section>
                     } @else {
-                      <div class="card">
-                        <div class="card-head"><app-icon name="file-text" /><h3>Detalles</h3></div>
-                        <p>{{ plan.description || 'Plano de construcción' }}</p>
-                        <p class="hint">Tu rol permite ver, comentar y consultar este plano. Un editor de la carpeta puede cambiar sus datos y subir versiones.</p>
-                      </div>
+                      <form class="card form" id="new-version" (ngSubmit)="upload(fileInput)">
+                        <div class="card-head"><app-icon name="file-up" /><h3>Nueva versión</h3><span class="chip">{{ plan.revisionCount }} de 5</span></div>
+                        @if (plan.revisionCount >= 5) { <p class="hint">Este plano ya tiene el máximo de 5 versiones.</p> }
+                        <label class="dropzone" [class.filled]="!!file">
+                          <span class="dropzone-icon"><app-icon name="cloud-upload" /></span>
+                          <strong>{{ file?.name || 'Seleccionar PDF' }}</strong>
+                          <span class="hint">Archivo PDF de hasta 10 GB</span>
+                          <input #fileInput type="file" accept=".pdf,application/pdf" aria-label="Archivo PDF de la nueva versión" [disabled]="plan.revisionCount >= 5" (change)="chooseFile($event)">
+                        </label>
+                        <label class="field">Descripción del cambio<input name="revisionMessage" [(ngModel)]="revisionMessage" maxlength="250" required [disabled]="plan.revisionCount >= 5"></label>
+                        <label class="check"><input type="checkbox" name="reviewRevision" [(ngModel)]="reviewRevision" [disabled]="busy() || plan.revisionCount >= 5 || !baseAnalyzed()">
+                          <span>Revisar los cambios con Hestia antes de confirmar
+                            <small>@if (baseAnalyzed() === false) { Analiza primero la versión vigente para que Hestia pueda compararla. } @else { Hestia lee el PDF, lo compara con la versión vigente y redacta una observación. La versión se crea cuando la confirmas. Consume API. }</small></span>
+                        </label>
+                        @if (!reviewRevision) {
+                          <label class="check"><input type="checkbox" name="analyzeRevision" [(ngModel)]="analyzeRevision" [disabled]="busy() || plan.revisionCount >= 5">
+                            <span>Analizar esta versión con Hestia<small>Envía el PDF al agente y consume API.</small></span>
+                          </label>
+                        }
+                        @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }} <button type="button" class="link" (click)="reloadReview()">Reintentar</button></p> }
+                        <div class="actions"><button class="btn small" [disabled]="busy() || plan.revisionCount >= 5 || !file || !revisionMessage.trim()">{{ reviewRevision ? 'Enviar a revisión' : analyzeRevision ? 'Guardar y analizar' : 'Guardar versión' }}</button></div>
+                      </form>
                     }
-                  </div>
+                  } @else {
+                    <p class="hint">Puedes ver y comentar el plano. Un editor de la carpeta puede cambiar sus datos y subir versiones.</p>
+                  }
                   <div class="card">
                     <div class="card-head"><app-icon name="message-square-text" /><h3>Comentarios</h3><span class="count">{{ comments().length }}</span></div>
                     <div class="list">
@@ -347,22 +363,17 @@
           </section>
         } @else {
           <section class="hero">
-            <span class="hero-tile" [class.tile-project]="!current.parentId" [class.tile-folder]="!!current.parentId" aria-hidden="true"><app-icon [name]="current.parentId ? 'folder-open' : 'building-2'" [size]="42" /></span>
+            <span class="hero-tile" [class.tile-project]="!current.parentId" [class.tile-folder]="!!current.parentId" aria-hidden="true"><app-icon [name]="current.parentId ? 'folder-open' : 'building-2'" [size]="24" /></span>
             <div class="hero-body">
-              <h2>{{ current.name }}</h2>
-              @if (current.description) { <p class="hero-text">{{ current.description }}</p> }
+              <p class="hero-text">{{ current.description || (current.parentId ? 'Esta carpeta aún no tiene descripción.' : 'Este proyecto aún no tiene descripción.') }}</p>
               <dl class="meta">
-                <div class="meta-item"><dt><app-icon name="layers" [size]="16" /> Tipo</dt><dd>{{ current.parentId ? 'Carpeta' : 'Proyecto' }}</dd></div>
                 <div class="meta-item"><dt><app-icon name="shield-check" [size]="16" /> Tu acceso</dt><dd>{{ roleLabel(current.role) }}</dd></div>
-                <div class="meta-item"><dt><app-icon [name]="current.parentId ? 'files' : 'folder'" [size]="16" /> {{ current.parentId ? 'Archivos' : 'Carpetas' }}</dt><dd>{{ current.parentId ? plans().length : children(current.id).length }}</dd></div>
                 @if (current.canManage) { <div class="meta-item"><dt><app-icon name="users" [size]="16" /> Miembros directos</dt><dd>{{ members().length }}</dd></div> }
               </dl>
             </div>
             <div class="hero-actions">
-              @if (current.parentId && current.canManage) {
-                <button type="button" class="icon-btn" aria-label="Editar carpeta" title="Editar carpeta" [disabled]="busy()" (click)="editFolder(current)"><app-icon name="square-pen" /></button>
-              }
-              @if (canDeleteProject(current)) {
+              @if (canChangeProject(current)) {
+                <button type="button" class="btn secondary small" [disabled]="busy()" (click)="editProject(current)"><app-icon name="square-pen" [size]="18" /> Editar</button>
                 <button type="button" class="icon-btn danger" [attr.aria-label]="current.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" [title]="current.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" [disabled]="busy()" (click)="confirmDeleteProject(current)"><app-icon name="trash-2" /></button>
               }
             </div>
@@ -370,7 +381,7 @@
 
           <section class="tabbed">
             <div class="tabs" role="tablist" aria-label="Contenido">
-              <button type="button" class="tab" role="tab" [class.active]="projectTab() === 'content' || !current.canManage" [attr.aria-selected]="projectTab() === 'content' || !current.canManage" (click)="projectTab.set('content')"><span class="tab-icon"><app-icon [name]="current.parentId ? 'files' : 'folder'" /></span><span class="tab-label">{{ current.parentId ? 'Archivos' : 'Carpetas' }}</span><span class="count">{{ current.parentId ? plans().length : children(current.id).length }}</span></button>
+              <button type="button" class="tab" role="tab" [class.active]="projectTab() === 'content' || !current.canManage" [attr.aria-selected]="projectTab() === 'content' || !current.canManage" (click)="projectTab.set('content')"><span class="tab-icon"><app-icon [name]="current.parentId ? 'files' : 'folder'" /></span><span class="tab-label">{{ current.parentId ? 'Planos' : 'Carpetas' }}</span><span class="count">{{ current.parentId ? plans().length : children(current.id).length }}</span></button>
               @if (current.canManage) {
                 <button type="button" class="tab" role="tab" [class.active]="projectTab() === 'members'" [attr.aria-selected]="projectTab() === 'members'" (click)="projectTab.set('members')"><span class="tab-icon"><app-icon name="users" /></span><span class="tab-label">Acceso y miembros</span><span class="count">{{ members().length }}</span></button>
               }
@@ -399,69 +410,7 @@
                   </form>
                 </div>
               } @else {
-                <div class="toolbar">
-                  <label class="search"><app-icon name="search" [size]="18" /><input type="search" aria-label="Buscar en esta ubicación" placeholder="Buscar por nombre" [ngModel]="filter()" (ngModelChange)="filter.set($event)"></label>
-                  <span class="grow"></span>
-                  <ng-container [ngTemplateOutlet]="newButton" />
-                </div>
-                @if (!current.parentId) {
-                  <div class="rows">
-                    @if (visibleProjects().length) { <div class="row-head cols-folder" aria-hidden="true"><span>Nombre</span><span>Tipo</span><span>Tu acceso</span><span></span></div> }
-                    @for (child of visibleProjects(); track child.id) {
-                      <ng-container [ngTemplateOutlet]="projectRow" [ngTemplateOutletContext]="{ $implicit: child }" />
-                    } @empty {
-                      <div class="empty"><span class="empty-icon"><app-icon name="folder" [size]="26" /></span>
-                        @if (filter().trim()) { <strong>Sin resultados</strong><p>Ninguna carpeta coincide con «{{ filter().trim() }}».</p> }
-                        @else {
-                          <strong>Todavía no hay carpetas</strong><p>Las carpetas ordenan los planos del proyecto y definen quién puede verlos.</p>
-                          @if (current.canManage) { <button type="button" class="btn secondary small" (click)="openCreation('folder')"><app-icon name="folder-plus" [size]="16" /> Crear carpeta</button> }
-                        }
-                      </div>
-                    }
-                  </div>
-                } @else {
-                  <div class="rows">
-                    @if (visiblePlans().length) { <div class="row-head cols-file" aria-hidden="true"><span>Nombre</span><span>Versiones</span><span>Análisis</span><span></span></div> }
-                    @for (plan of visiblePlans(); track plan.id) {
-                      <div class="row cols-file">
-                        <button type="button" class="row-main" [disabled]="busy()" (click)="selectPlan(plan)">
-                          <span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>
-                          <span class="row-text"><strong>{{ plan.name }}</strong><small>{{ plan.description || 'Plano de construcción' }}</small></span>
-                        </button>
-                        <span class="cell">{{ plan.revisionCount ? (plan.revisionCount === 1 ? '1 versión' : plan.revisionCount + ' versiones') : 'Sin versión' }}</span>
-                        <span class="cell free">
-                          @if (plan.fileType === 'PDF' && plan.revisionCount) {
-                            <button type="button" class="chip ai chip-btn" [disabled]="busy()" (click)="openPlanSection(plan, 'hestia-chat')" [attr.aria-label]="'Analizar o consultar ' + plan.name + ' con Hestia'"><app-icon name="sparkles" [size]="15" /> Hestia IA</button>
-                          } @else { <span title="Sin análisis disponible">—</span> }
-                        </span>
-                        <div class="row-actions pop">
-                          <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Opciones de ' + plan.name" [attr.aria-expanded]="fileMenu() === plan.id" aria-haspopup="menu" (click)="toggleFileMenu($event, plan)"><app-icon name="ellipsis-vertical" [size]="18" /></button>
-                          @if (fileMenu() === plan.id) {
-                            <div class="menu menu-right" role="menu" (click)="$event.stopPropagation()">
-                              <button type="button" role="menuitem" [disabled]="!plan.revisionCount" (click)="downloadLatest(plan)"><app-icon name="download" [size]="18" /><span>Descargar archivo</span></button>
-                              <button type="button" role="menuitem" (click)="openShare(plan)"><app-icon name="share-2" [size]="18" /><span>Compartir</span></button>
-                              @if (current.canManage) {
-                                <button type="button" role="menuitem" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="18" /><span>Publicar por WhatsApp</span></button>
-                              }
-                              <button type="button" role="menuitem" (click)="showVersionsMenu(plan)"><app-icon name="layers" [size]="18" /><span>Cambiar de versión</span></button>
-                              <button type="button" role="menuitem" (click)="showVersionsMenu(plan, 'history')"><app-icon name="history" [size]="18" /><span>Historial de cambios</span></button>
-                              <button type="button" role="menuitem" (click)="openPlanSection(plan, 'hestia-chat')"><app-icon name="sparkles" [size]="18" /><span>Preguntar a Hestia IA</span></button>
-                              @if (current.canManage) { <button type="button" role="menuitem" class="danger-item" (click)="confirmDeletePlan(plan)"><app-icon name="trash-2" [size]="18" /><span>Eliminar</span></button> }
-                            </div>
-                          }
-                        </div>
-                      </div>
-                    } @empty {
-                      <div class="empty"><span class="empty-icon"><app-icon name="file-text" [size]="26" /></span>
-                        @if (filter().trim()) { <strong>Sin resultados</strong><p>Ningún archivo coincide con «{{ filter().trim() }}».</p> }
-                        @else {
-                          <strong>Todavía no hay planos en esta carpeta</strong><p>Sube un PDF para verlo en el visor, comentar sus versiones y analizarlo con Hestia.</p>
-                          @if (current.canEditDocuments) { <button type="button" class="btn secondary small" (click)="openCreation('upload')"><app-icon name="upload" [size]="16" /> Subir archivo</button> }
-                        }
-                      </div>
-                    }
-                  </div>
-                }
+                <ng-container [ngTemplateOutlet]="contentList" />
               }
             </div>
           </section>
@@ -469,47 +418,11 @@
       } @else {
         <section class="tabbed">
           <div class="tabs" role="tablist" aria-label="Inicio">
-            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'projects'" [attr.aria-selected]="homeTab() === 'projects'" (click)="homeTab.set('projects')"><span class="tab-icon"><app-icon name="building-2" /></span><span class="tab-label">Mis proyectos</span><span class="count">{{ roots().length + standaloneSubprojects().length }}</span></button>
-            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'favorites'" [attr.aria-selected]="homeTab() === 'favorites'" (click)="homeTab.set('favorites')"><span class="tab-icon"><app-icon name="star" /></span><span class="tab-label">Favoritos</span><span class="count">{{ favorites().length }}</span></button>
+            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'projects'" [attr.aria-selected]="homeTab() === 'projects'" (click)="filter.set(''); homeTab.set('projects')"><span class="tab-icon"><app-icon name="building-2" /></span><span class="tab-label">Mis proyectos</span><span class="count">{{ roots().length + standaloneSubprojects().length }}</span></button>
+            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'favorites'" [attr.aria-selected]="homeTab() === 'favorites'" (click)="filter.set(''); homeTab.set('favorites')"><span class="tab-icon"><app-icon name="star" /></span><span class="tab-label">Favoritos</span><span class="count">{{ favorites().length }}</span></button>
           </div>
           <div class="panel" role="tabpanel">
-            @if (homeTab() === 'favorites') {
-              <div class="rows">
-                @if (favorites().length) { <div class="row-head cols-fav" aria-hidden="true"><span>Plano</span><span>Versiones</span><span></span></div> }
-                @for (favorite of favorites(); track favorite.id) {
-                  <div class="row cols-fav">
-                    <button type="button" class="row-main" [disabled]="busy()" (click)="openFavorite(favorite)">
-                      <span class="tile-icon" [class.tile-pdf]="favorite.fileType !== 'DWG'" [class.tile-dwg]="favorite.fileType === 'DWG'" aria-hidden="true">{{ favorite.fileType || 'PLN' }}</span>
-                      <span class="row-text"><strong>{{ favorite.name }}</strong><small>{{ favorite.description || 'Plano de construcción' }}</small></span>
-                    </button>
-                    <span class="cell">{{ favorite.revisionCount ? (favorite.revisionCount === 1 ? '1 versión' : favorite.revisionCount + ' versiones') : 'Sin versión' }}</span>
-                    <div class="row-actions"><button type="button" class="icon-btn small" [attr.aria-label]="'Abrir ' + favorite.name" title="Abrir" [disabled]="busy()" (click)="openFavorite(favorite)"><app-icon name="arrow-up-right" [size]="18" /></button></div>
-                  </div>
-                } @empty {
-                  <div class="empty"><span class="empty-icon"><app-icon name="star" [size]="26" /></span><strong>Sin planos guardados</strong><p>Abre un plano y márcalo con la estrella para tenerlo siempre a mano.</p></div>
-                }
-              </div>
-            } @else {
-              <div class="toolbar">
-                <label class="search"><app-icon name="search" [size]="18" /><input type="search" aria-label="Buscar proyectos" placeholder="Buscar por nombre" [ngModel]="filter()" (ngModelChange)="filter.set($event)"></label>
-                <span class="grow"></span>
-                <ng-container [ngTemplateOutlet]="newButton" />
-              </div>
-              <div class="rows">
-                @if (visibleProjects().length) { <div class="row-head cols-folder" aria-hidden="true"><span>Nombre</span><span>Tipo</span><span>Tu acceso</span><span></span></div> }
-                @for (entry of visibleProjects(); track entry.id) {
-                  <ng-container [ngTemplateOutlet]="projectRow" [ngTemplateOutletContext]="{ $implicit: entry }" />
-                } @empty {
-                  <div class="empty"><span class="empty-icon"><app-icon name="building-2" [size]="26" /></span>
-                    @if (filter().trim()) { <strong>Sin resultados</strong><p>Ningún proyecto coincide con «{{ filter().trim() }}».</p> }
-                    @else if (profile.administrator) {
-                      <strong>Aún no hay proyectos</strong><p>Crea el primer proyecto para organizar tus obras, carpetas y planos.</p>
-                      <button type="button" class="btn secondary small" (click)="openCreation('project')"><app-icon name="plus" [size]="16" /> Crear proyecto</button>
-                    } @else { <strong>No tienes proyectos disponibles</strong><p>Pide a un administrador o al responsable de tu obra que te dé acceso.</p> }
-                  </div>
-                }
-              </div>
-            }
+            <ng-container [ngTemplateOutlet]="contentList" />
           </div>
         </section>
       }
@@ -529,22 +442,118 @@
     </div>
   </ng-template>
 
-  <ng-template #projectRow let-entry>
-    <div class="row cols-folder">
-      <button type="button" class="row-main" [disabled]="busy()" (click)="selectProject(entry)">
-        <span class="tile-icon" [class.tile-folder]="!!entry.parentId" [class.tile-project]="!entry.parentId" aria-hidden="true"><app-icon [name]="entry.parentId ? 'folder' : 'building-2'" [size]="22" /></span>
-        <span class="row-text"><strong>{{ entry.name }}</strong>@if (entry.description) { <small>{{ entry.description }}</small> }</span>
-      </button>
-      <span class="cell">{{ entry.parentId ? 'Carpeta' : 'Proyecto' }}</span>
-      <span class="cell">{{ roleLabel(entry.role) }}</span>
-      <div class="row-actions">
-        @if (entry.parentId && entry.canManage) {
-          <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Editar carpeta ' + entry.name" title="Editar carpeta" (click)="editFolder(entry)"><app-icon name="square-pen" [size]="18" /></button>
+  <ng-template #contentList>
+    <div class="toolbar content-toolbar">
+      <label class="search"><app-icon name="search" [size]="18" /><input type="search" aria-label="Buscar por nombre" placeholder="Buscar por nombre" [ngModel]="filter()" (ngModelChange)="filter.set($event)"></label>
+      <span class="hint" aria-live="polite">{{ listCount() }}</span>
+      <button type="button" class="btn secondary small" [attr.aria-label]="descending() ? 'Z–A. Cambiar a orden ascendente' : 'A–Z. Cambiar a orden descendente'" (click)="descending.set(!descending())">{{ descending() ? 'Z–A' : 'A–Z' }}</button>
+      <span class="grow"></span>
+      <ng-container [ngTemplateOutlet]="newButton" />
+    </div>
+    <div class="rows">
+      @if (project()?.parentId || showingFavorites()) {
+        @if (visiblePlans().length) {
+          <div class="row-head cols-file" aria-hidden="true"><span>Nombre</span><span>Versiones</span><span>Análisis</span><span></span></div>
         }
-        @if (canDeleteProject(entry)) {
-          <button type="button" class="icon-btn small danger" [disabled]="busy()" [attr.aria-label]="'Eliminar ' + (entry.parentId ? 'carpeta ' : 'proyecto ') + entry.name" [title]="entry.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" (click)="confirmDeleteProject(entry)"><app-icon name="trash-2" [size]="18" /></button>
+        @for (plan of visiblePlans(); track plan.id) {
+          @let folder = projectsById().get(plan.projectId);
+          <div class="row cols-file">
+            <button type="button" class="row-main" [disabled]="busy()" (click)="selectPlan(plan)">
+              <span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true"><app-icon name="file-text" [size]="22" /></span>
+              <span class="sr-only">{{ plan.fileType }}</span>
+              <span class="row-text"><strong>{{ plan.name }}</strong><small>{{ plan.description || 'Plano de construcción' }}</small></span>
+            </button>
+            <span class="cell">{{ plan.revisionCount ? (plan.revisionCount === 1 ? '1 versión' : plan.revisionCount + ' versiones') : 'Sin versión' }}</span>
+            <span class="cell free">
+              @if (plan.fileType === 'PDF' && plan.revisionCount) {
+                <button type="button" class="chip ai chip-btn" [disabled]="busy()" (click)="openPlanSection(plan, 'hestia-chat')" [attr.aria-label]="'Analizar o consultar ' + plan.name + ' con Hestia'"><app-icon name="sparkles" [size]="15" /> Hestia IA</button>
+              } @else { <span title="Sin análisis disponible">Sin análisis</span> }
+            </span>
+            <div class="row-actions pop">
+              <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Opciones de ' + plan.name" [attr.aria-expanded]="rowMenu() === plan.id" aria-haspopup="menu" (click)="toggleRowMenu($event, plan)"><app-icon name="ellipsis-vertical" [size]="18" /></button>
+              @if (rowMenu() === plan.id) {
+                <div class="menu menu-right" role="menu" (click)="$event.stopPropagation()">
+                  <button type="button" role="menuitem" [disabled]="!plan.revisionCount" (click)="downloadLatest(plan)"><app-icon name="download" [size]="18" /><span>Descargar archivo</span></button>
+                  <button type="button" role="menuitem" (click)="openShare(plan)"><app-icon name="share-2" [size]="18" /><span>Compartir</span></button>
+                  @if (folder?.canEditDocuments) {
+                    <button type="button" role="menuitem" (click)="openPlanSection(plan, 'edit')"><app-icon name="square-pen" [size]="18" /><span>Editar</span></button>
+                  }
+                  @if (folder?.canManage) {
+                    <button type="button" role="menuitem" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="18" /><span>Publicar por WhatsApp</span></button>
+                  }
+                  <button type="button" role="menuitem" (click)="showVersionsMenu(plan)"><app-icon name="layers" [size]="18" /><span>Cambiar de versión</span></button>
+                  <button type="button" role="menuitem" (click)="showVersionsMenu(plan, 'history')"><app-icon name="history" [size]="18" /><span>Historial de cambios</span></button>
+                  <button type="button" role="menuitem" (click)="openPlanSection(plan, 'hestia-chat')"><app-icon name="sparkles" [size]="18" /><span>Preguntar a Hestia IA</span></button>
+                  @if (folder?.canManage) { <button type="button" role="menuitem" class="danger-item" (click)="confirmDeletePlan(plan)"><app-icon name="trash-2" [size]="18" /><span>Eliminar</span></button> }
+                </div>
+              }
+            </div>
+          </div>
+        } @empty { <ng-container [ngTemplateOutlet]="emptyList" /> }
+      } @else {
+        @if (visibleProjects().length) {
+          <div class="row-head" [class.cols-project]="!project()" [class.cols-folder]="!!project()" aria-hidden="true">
+            <span>Nombre</span>@if (!project()) { <span>Carpetas</span> }<span>Tu acceso</span><span></span>
+          </div>
         }
-      </div>
+        @for (entry of visibleProjects(); track entry.id) {
+          <div class="row" [class.cols-project]="!project()" [class.cols-folder]="!!project()">
+            <button type="button" class="row-main" [disabled]="busy()" (click)="selectProject(entry)">
+              <span class="tile-icon" [class.tile-folder]="!!entry.parentId" [class.tile-project]="!entry.parentId" aria-hidden="true"><app-icon [name]="entry.parentId ? 'folder' : 'building-2'" [size]="22" /></span>
+              <span class="row-text"><strong>{{ entry.name }}</strong>@if (entry.description) { <small>{{ entry.description }}</small> }</span>
+            </button>
+            @if (!project()) { <span class="cell">{{ entry.parentId ? 'No aplica' : children(entry.id).length }}</span> }
+            <span class="cell">{{ roleLabel(entry.role) }}</span>
+            <div class="row-actions pop">
+              <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Opciones de ' + entry.name" [attr.aria-expanded]="rowMenu() === entry.id" aria-haspopup="menu" (click)="toggleRowMenu($event, entry)"><app-icon name="ellipsis-vertical" [size]="18" /></button>
+              @if (rowMenu() === entry.id) {
+                <div class="menu menu-right" role="menu" (click)="$event.stopPropagation()">
+                  <button type="button" role="menuitem" (click)="closeMenus(); selectProject(entry)"><app-icon name="folder-open" [size]="18" /><span>Abrir</span></button>
+                  @if (canChangeProject(entry)) {
+                    <button type="button" role="menuitem" (click)="editProject(entry)"><app-icon name="square-pen" [size]="18" /><span>Editar</span></button>
+                  }
+                  @if (entry.canManage) {
+                    <button type="button" role="menuitem" (click)="openMembers(entry)"><app-icon name="share-2" [size]="18" /><span>Compartir y gestionar acceso</span></button>
+                  }
+                  @if (canChangeProject(entry)) {
+                    <button type="button" role="menuitem" class="danger-item" (click)="confirmDeleteProject(entry)"><app-icon name="trash-2" [size]="18" /><span>Eliminar</span></button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        } @empty { <ng-container [ngTemplateOutlet]="emptyList" /> }
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #emptyList>
+    <div class="empty">
+      @if (filter().trim()) {
+        <span class="empty-icon"><app-icon name="search" [size]="26" /></span>
+        <strong>No hay resultados para «{{ filter().trim() }}».</strong>
+        <button type="button" class="btn secondary small" (click)="filter.set('')">Limpiar búsqueda</button>
+      } @else if (showingFavorites()) {
+        <span class="empty-icon"><app-icon name="star" [size]="26" /></span>
+        <strong>Aún no has guardado planos en favoritos.</strong>
+        <button type="button" class="btn secondary small" (click)="homeTab.set('projects')">Ver proyectos</button>
+      } @else if (project(); as current) {
+        @if (current.parentId) {
+          <span class="empty-icon"><app-icon name="file-text" [size]="26" /></span>
+          <strong>Todavía no hay planos en esta carpeta.</strong>
+          @if (current.canEditDocuments) { <button type="button" class="btn secondary small" (click)="openCreation('upload')"><app-icon name="upload" [size]="16" /> Subir plano</button> }
+        } @else {
+          <span class="empty-icon"><app-icon name="folder" [size]="26" /></span>
+          <strong>Todavía no hay carpetas en este proyecto.</strong>
+          @if (current.canManage) { <button type="button" class="btn secondary small" (click)="openCreation('folder')"><app-icon name="folder-plus" [size]="16" /> Crear carpeta</button> }
+        }
+      } @else {
+        <span class="empty-icon"><app-icon name="building-2" [size]="26" /></span>
+        <strong>No tienes proyectos disponibles.</strong>
+        @if (profile.administrator) {
+          <button type="button" class="btn secondary small" (click)="openCreation('project')"><app-icon name="plus" [size]="16" /> Crear proyecto</button>
+        } @else { <p>Pide a la persona responsable de tu obra que te dé acceso.</p> }
+      }
     </div>
   </ng-template>
 
@@ -552,11 +561,11 @@
     @if (analysis(); as job) {
       @if (job.state === 'not_started') {
         @if (canAnalyze()) {
-          <span>El análisis envía este PDF al agente y consume API.</span>
+        <span>Hestia enviará el PDF al servicio de análisis. Esta operación consume parte de la cuota del servicio.</span>
           <button type="button" class="btn small" [disabled]="processing()" (click)="startAnalysis()"><app-icon name="scan-search" [size]="16" /> {{ processing() ? 'Enviando…' : 'Analizar PDF' }}</button>
         } @else { <span>Un editor debe analizar esta versión primero.</span> }
       } @else if (job.state === 'completed' || job.state === 'partial') {
-        @if ((job.progress?.pages?.length ?? 0) > 1) {
+        @if (!viewerOpen() && (job.progress?.pages?.length ?? 0) > 1) {
           <label class="field">Hoja
             <select [ngModel]="chatPage()" (ngModelChange)="changeChatPage($event)" [disabled]="chatSending()">
               @for (p of job.progress?.pages; track p.number) {
@@ -565,7 +574,8 @@
             </select>
           </label>
         }
-        <span>{{ job.progress?.pending_reviews }} hallazgos pendientes en el documento.</span>
+        @let pending = job.progress?.pending_reviews ?? 0;
+        <span>{{ pending }} {{ pending === 1 ? 'hallazgo pendiente' : 'hallazgos pendientes' }} en el documento.</span>
       } @else if (job.state === 'failed' || job.state === 'lost' || job.state === 'submission_error') {
         <span class="error-text">No se completó el análisis de esta versión.</span>
       } @else {
@@ -635,25 +645,53 @@
           <div class="hestia-empty"><p>{{ chatError() }}</p><button type="button" class="btn secondary small" (click)="checkChatStatus()">Reintentar</button></div>
         } @else {
           @if (chatVersion(); as version) {
-            <div class="hestia-status">
-              <span class="hestia-file">Versión {{ version.number }} · {{ version.filename }}</span>
-              <ng-container [ngTemplateOutlet]="analysisState" />
-            </div>
+            @let job = analysis();
+            @if (viewerOpen()) {
+              <div class="hestia-status compact-status">Versión {{ version.number }} · {{ chatAnalysisLabel() }}</div>
+              @if (job?.state === 'not_started') {
+                <ng-container [ngTemplateOutlet]="analysisState" />
+              } @else {
+                @if (analysisRunning()) {
+                  <div class="bar busy" role="progressbar" aria-label="Progreso del análisis" [attr.aria-valuenow]="job?.progress?.progress ?? 0" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="job?.progress?.progress ?? 0"></i></div>
+                }
+                @if (job?.warning; as warning) { <p class="error-text">{{ warning }}</p> }
+              }
+            } @else {
+              <div class="hestia-status">
+                <span class="hestia-file">Versión {{ version.number }} · {{ version.filename }}</span>
+                <ng-container [ngTemplateOutlet]="analysisState" />
+              </div>
+            }
           }
-          @for (message of messages(); track $index; let index = $index) {
+          @for (message of messages(); track $index; let index = $index, last = $last) {
             @if (message.role === 'Tú') {
               <p class="bubble user">{{ message.text }}</p>
             } @else {
               <div class="bubble-wrap">
                 <p class="bubble">{{ message.text }}</p>
-                @if (message.sources?.length) {
-                  <div class="sources">
-                    @for (source of message.sources; track $index; let position = $index) {
-                      <button type="button" class="source" [id]="'item-m' + index + '-s' + position" [class.pending]="source.requires_confirmation" [class.selected]="activeItem() === 'm' + index + '-s' + position"
-                        [disabled]="!viewerOpen() || !source.evidence_ids?.length" [attr.title]="viewerOpen() && source.evidence_ids?.length ? 'Ver en el plano' : null" (click)="selectSource('m' + index + '-s' + position, source)">
-                        <app-icon [name]="source.requires_confirmation ? 'triangle-alert' : 'map-pin'" [size]="16" />
-                        <span>@if (source.requires_confirmation) { <strong>Por revisar · </strong> }{{ source.text }}</span>
-                      </button>
+                @if (message.sources; as sources) {
+                  @if (sources.length > 1) {
+                    <button type="button" class="btn secondary small source-toggle" [attr.aria-expanded]="expandedSources().has(index)" (click)="toggleSources(index)">
+                      <app-icon [name]="expandedSources().has(index) ? 'chevron-down' : 'chevron-right'" [size]="16" />
+                      {{ expandedSources().has(index) ? 'Ocultar referencias' : 'Ver ' + sources.length + ' referencias' + (viewerOpen() ? ' en el plano' : '') }}
+                    </button>
+                  }
+                  @if (sources.length === 1 || expandedSources().has(index)) {
+                    <div class="sources">
+                      @for (source of sources; track $index; let position = $index) {
+                        <button type="button" class="source" [id]="'item-m' + index + '-s' + position" [class.pending]="source.requires_confirmation" [class.selected]="activeItem() === 'm' + index + '-s' + position"
+                          [disabled]="!viewerOpen() || !source.evidence_ids?.length" [attr.title]="viewerOpen() && source.evidence_ids?.length ? 'Ver en el plano' : null" (click)="selectSource('m' + index + '-s' + position, source)">
+                          <app-icon [name]="source.requires_confirmation ? 'triangle-alert' : 'map-pin'" [size]="16" />
+                          <span>@if (source.requires_confirmation) { <strong>Por revisar · </strong> }{{ source.text }}</span>
+                        </button>
+                      }
+                    </div>
+                  }
+                }
+                @if (last && message.suggestions?.length) {
+                  <div class="suggestions">
+                    @for (suggestion of message.suggestions; track suggestion) {
+                      <button type="button" class="chip chip-toggle" [disabled]="chatSending() || !canAsk()" (click)="ask(suggestion)">{{ suggestion }}</button>
                     }
                   </div>
                 }
@@ -668,16 +706,16 @@
                 <strong>Ya puedes preguntar por la hoja</strong>
                 <p>Respondo con los datos leídos del plano y te muestro dónde está cada uno.</p>
                 <div class="suggestions">
-                  <button type="button" class="chip chip-toggle" (click)="question = '¿Qué discrepancias tiene el plano?'">¿Qué discrepancias tiene el plano?</button>
-                  <button type="button" class="chip chip-toggle" (click)="question = 'Muestra la lista de válvulas'">Muestra la lista de válvulas</button>
-                  <button type="button" class="chip chip-toggle" (click)="question = '¿Qué revisiones tiene el plano?'">¿Qué revisiones tiene el plano?</button>
+                  @for (example of chatExamples(); track example) {
+                    <button type="button" class="chip chip-toggle" [disabled]="chatSending()" (click)="ask(example)">{{ example }}</button>
+                  }
                 </div>
               </div>
             } @else if (!analysis() && !chatError()) {
               <div class="hestia-empty"><span class="spinner" aria-hidden="true"></span><p>Consultando el estado del análisis…</p></div>
             }
           }
-          @if (chatSending()) { <p class="bubble typing" role="status">Hestia está consultando la hoja…</p> }
+          @if (chatSending()) { <p class="bubble typing" role="status">Hestia está revisando la hoja…</p> }
           @if (chatError()) { <p class="error-text" role="alert">{{ chatError() }}</p> }
         }
       </div>
@@ -692,12 +730,12 @@
       <form class="compose" (ngSubmit)="ask()">
         @if (!viewerOpen()) {
           @if (chatPlan(); as plan) {
-            <div class="attachment"><app-icon name="file-text" [size]="16" /><span>{{ plan.name }}</span><button type="button" aria-label="Quitar plano" [disabled]="chatSending()" (click)="chatPlan.set(null); messages.set([])"><app-icon name="x" [size]="14" /></button></div>
+            <div class="attachment"><app-icon name="file-text" [size]="16" /><span>{{ plan.name }}</span><button type="button" aria-label="Quitar plano" [disabled]="chatSending()" (click)="attachChatPlan(null)"><app-icon name="x" [size]="14" /></button></div>
           }
         }
         <div class="compose-row">
           @if (!viewerOpen()) {
-            <button type="button" class="icon-btn" aria-label="Agregar plano" title="Agregar plano" [attr.aria-expanded]="chatPickerOpen()" [disabled]="chatSending()" (click)="chatPickerOpen.update(value => !value)"><app-icon name="paperclip" [size]="18" /></button>
+            <button type="button" class="icon-btn" aria-label="Agregar plano" title="Agregar plano" [attr.aria-expanded]="chatPickerOpen()" [disabled]="chatSending()" (click)="chatPickerOpen.set(!chatPickerOpen())"><app-icon name="paperclip" [size]="18" /></button>
           }
           <textarea name="hestiaQuestion" [(ngModel)]="question" maxlength="500" rows="1" aria-label="Escribe tu pregunta" placeholder="Pregunta por la hoja…" [disabled]="chatSending()" (keydown.enter)="submitOnEnter($event)"></textarea>
           <button class="icon-btn send" type="submit" aria-label="Enviar pregunta" title="Enviar" [disabled]="chatStatus() !== 'ready' || !canAsk() || question.trim().length < 3 || chatSending()"><app-icon name="arrow-up" [size]="18" /></button>
@@ -715,13 +753,23 @@
       <div class="viewer-backdrop" (click)="closePreviews()">
         <section class="viewer" id="pdf-viewer" role="dialog" aria-modal="true" aria-label="Visor de planos" (click)="$event.stopPropagation()">
           <header class="viewer-head">
-            <span class="tile-icon tile-pdf" aria-hidden="true">PDF</span>
-            <div class="viewer-title"><strong>{{ plan.name }}</strong><small>{{ project()?.name }}</small></div>
-            <span class="grow"></span>
-            <label class="select-pill"><app-icon name="layers" [size]="18" /><select [ngModel]="viewedVersionId()" (ngModelChange)="selectViewerVersion($event)" [disabled]="busy() || previewLoading()" aria-label="Versión del PDF">
-              @if (!viewedVersionId()) { <option value="" disabled>Comparando versiones</option> }
-              @for (revision of pdfRevisions(); track revision.id) { <option [value]="revision.id">Versión {{ revision.number }} · {{ revision.filename }}</option> }
-            </select></label>
+            <span class="tile-icon tile-pdf" aria-hidden="true"><app-icon name="file-text" [size]="24" /></span>
+            <div class="viewer-title"><strong>{{ plan.name }}</strong><small>{{ sheetIdentity() }}</small></div>
+            <div class="viewer-controls">
+              <div class="presence" role="group" aria-label="Personas viendo este plano">
+                @for (person of viewers().slice(0, 4); track person.username) {
+                  @let label = person.self ? 'Tú' : person.username + ' está viendo este plano';
+                  <span class="presence-avatar" role="img" [class.self]="person.self" [style.background-color]="viewerColor(person.username)" [title]="label" [attr.aria-label]="label">{{ person.username.charAt(0).toUpperCase() }}</span>
+                }
+                @if (viewers().length > 4) {
+                  <span class="presence-avatar" role="img" [title]="extraViewers()" [attr.aria-label]="'También están viendo este plano ' + extraViewers()">+{{ viewers().length - 4 }}</span>
+                }
+              </div>
+              <label class="select-pill"><app-icon name="layers" [size]="18" /><select [ngModel]="viewedVersionId()" (ngModelChange)="selectViewerVersion($event)" [disabled]="busy() || previewLoading()" aria-label="Versión del PDF">
+                @if (!viewedVersionId()) { <option value="" disabled>Comparando versiones</option> }
+                @for (revision of pdfRevisions(); track revision.id) { <option [value]="revision.id">Versión {{ revision.number }} · {{ revision.filename }}</option> }
+              </select></label>
+            </div>
             <button type="button" class="icon-btn" aria-label="Cerrar visor" title="Cerrar visor" (click)="closePreviews()"><app-icon name="x" /></button>
           </header>
           <div class="viewer-body">
@@ -762,7 +810,7 @@
                     } @else {
                       <div class="card">
                         <div class="card-head"><app-icon name="box" /><h3>Válvulas para el IFC</h3><span class="count">{{ selectedValves().length }} de {{ valveRows().length }}</span></div>
-                        <p class="hint">Marca solo las válvulas cuyo símbolo e identidad confirmas en el plano y dales su código de activo. El archivo lleva los valores ya corregidos por Opus.</p>
+                        <p class="hint">Marca solo las válvulas cuyo símbolo e identidad confirmas en el plano y dales su código de activo. El archivo lleva los valores ya corregidos por Hestia.</p>
                         <div class="list">
                           @for (row of valveRows(); track row.id) {
                             <div class="valve" [id]="'item-' + row.id" [class.selected]="activeItem() === row.id">
@@ -795,7 +843,7 @@
                     @if (ifcOutput(); as output) {
                       <div class="result-note" role="status">
                         <strong>IFC generado con {{ output.valves.length }} {{ output.valves.length === 1 ? 'válvula' : 'válvulas' }}</strong>
-                        <span>{{ output.ifc_schema }} · {{ output.not_exported?.length ?? 0 }} fuera del archivo · {{ output.discrepancies?.length ?? 0 }} discrepancias por confirmar · {{ output.repairs?.length ?? 0 }} correcciones de Opus aplicadas</span>
+                        <span>{{ output.ifc_schema }} · {{ output.not_exported?.length ?? 0 }} fuera del archivo · {{ output.discrepancies?.length ?? 0 }} discrepancias por confirmar · {{ output.repairs?.length ?? 0 }} correcciones de Hestia aplicadas</span>
                         <button type="button" class="btn secondary small" (click)="saveIfc()"><app-icon name="download" [size]="16" /> Descargar de nuevo</button>
                       </div>
                     }
@@ -807,34 +855,40 @@
                   </div>
                 } @else {
                   <div class="side-scroll">
-                    <div class="card">
-                      <div class="card-head"><app-icon name="file-text" /><h3>Hoja analizada</h3></div>
-                      @if (sheet()?.title?.['description']; as description) { <p class="finding-text">{{ description }}</p> }
-                      <dl class="sheet-facts">
-                        @for (fact of sheetFacts(); track fact.label) { <div class="tile"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
-                      </dl>
-                    </div>
-                    <div class="card">
-                      <div class="card-head"><app-icon name="triangle-alert" /><h3>Por confirmar</h3><span class="count">{{ pendingCards().length }}</span></div>
-                      <p class="hint">Contradicciones del plano o lecturas dudosas que una persona debe confirmar. Pulsa una para verla en el plano.</p>
-                      <div class="list">
-                        @for (card of pendingCards(); track card.id) {
-                          <ng-container [ngTemplateOutlet]="reviewCard" [ngTemplateOutletContext]="{ $implicit: card }" />
-                        } @empty { <p class="hint">Sin discrepancias por confirmar en esta hoja.</p> }
-                      </div>
-                    </div>
-                    <div class="card">
-                      <div class="card-head"><app-icon name="wand-sparkles" /><h3>Corregido por Opus</h3><span class="count">{{ repairCards().length }}</span></div>
-                      <p class="hint">Errores de lectura del OCR que Opus corrigió mirando la imagen. No requieren decisión.</p>
-                      <div class="list">
-                        @for (card of shownRepairs(); track card.id) {
-                          <ng-container [ngTemplateOutlet]="reviewCard" [ngTemplateOutletContext]="{ $implicit: card }" />
-                        } @empty { <p class="hint">Opus no necesitó corregir lecturas en esta hoja.</p> }
-                      </div>
-                      @if (repairCards().length > 4) {
-                        <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllRepairs()" (click)="showAllRepairs.set(!showAllRepairs())">{{ showAllRepairs() ? 'Ver menos' : 'Ver las ' + repairCards().length + ' correcciones' }}</button>
+                    <section class="sheet-summary">
+                      <button type="button" [attr.aria-expanded]="sheetExpanded()" (click)="sheetExpanded.set(!sheetExpanded())">
+                        <app-icon name="file-text" [size]="18" /> Hoja analizada
+                        <app-icon [name]="sheetExpanded() ? 'chevron-down' : 'chevron-right'" [size]="18" />
+                      </button>
+                      @if (sheetExpanded()) {
+                        @if (sheet()?.title?.['description']; as description) { <p class="finding-text">{{ description }}</p> }
+                        <dl class="sheet-facts">
+                          @for (fact of sheetFacts(); track fact.label) { <div class="tile"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
+                        </dl>
+                      }
+                    </section>
+                    <div class="finding-filters" role="group" aria-label="Filtrar hallazgos">
+                      @for (key of findingFilters; track key) {
+                        @let group = findingGroups()[key];
+                        <button type="button" class="chip chip-toggle" [attr.aria-pressed]="findingFilter() === key" (click)="selectFilter(key)">
+                          {{ group.title }} <span>{{ group.cards.length }}</span>
+                        </button>
                       }
                     </div>
+                    <section class="card">
+                      <div class="card-head finding-heading">
+                        <h3>{{ activeGroup().title }}</h3>
+                        <p class="hint">{{ activeGroup().help }}</p>
+                      </div>
+                      <div class="list">
+                        @for (card of shownCards(); track card.id) {
+                          <ng-container [ngTemplateOutlet]="reviewCard" [ngTemplateOutletContext]="{ $implicit: card }" />
+                        } @empty { <p class="hint">No hay hallazgos en este grupo.</p> }
+                      </div>
+                      @if (canExpandRepairs()) {
+                        <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllRepairs()" (click)="showAllRepairs.set(!showAllRepairs())">{{ showAllRepairs() ? 'Ver menos' : 'Ver los ' + activeGroup().cards.length + ' casos' }}</button>
+                      }
+                    </section>
                   </div>
                   <div class="side-foot">
                     <button type="button" class="btn outline" [disabled]="bcfBusy()" (click)="downloadBcf()"><app-icon name="download" [size]="18" /> {{ bcfBusy() ? 'Descargando…' : 'Descargar hallazgos en BCF' }}</button>
@@ -915,10 +969,10 @@
         </form>
       } @else if (dialogProject(); as target) {
         @if (kind === 'edit-folder') {
-          <form #editFolderForm="ngForm" class="sheet-scroll" (ngSubmit)="editFolderForm.valid && saveFolder()">
+          <form #editFolderForm="ngForm" class="sheet-scroll" (ngSubmit)="editFolderForm.valid && saveProject()">
             <div class="sheet-body">
               <div class="card form">
-                <div class="card-head"><app-icon name="folder" /><h3>Datos de la carpeta</h3></div>
+                <div class="card-head"><app-icon name="folder" /><h3>{{ target.parentId ? 'Datos de la carpeta' : 'Datos del proyecto' }}</h3></div>
                 <label class="field">Nombre<input name="folderName" [(ngModel)]="creationName" maxlength="100" required></label>
                 <label class="field">Descripción<textarea name="folderDescription" [(ngModel)]="creationDescription" maxlength="500"></textarea></label>
               </div>
@@ -948,10 +1002,10 @@
               <input [value]="shareLink" readonly aria-label="Enlace al plano" (focus)="$any($event.target).select()">
               <div class="actions">
                 <button type="button" class="btn small" (click)="copyShare()"><app-icon name="copy" [size]="16" /> Copiar enlace</button>
-                @if (project()?.canManage) { <button type="button" class="btn secondary small" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="16" /> Publicar por WhatsApp</button> }
+                @if (projectsById().get(plan.projectId)?.canManage) { <button type="button" class="btn secondary small" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="16" /> Publicar por WhatsApp</button> }
               </div>
             </div>
-            @if (project()?.canManage) {
+            @if (projectsById().get(plan.projectId)?.canManage) {
               <form class="card form" (ngSubmit)="shareFolderAccess()">
                 <div class="card-head"><app-icon name="user-plus" /><h3>Dar acceso a la carpeta</h3></div>
                 <p class="hint">El permiso se aplica a todos los planos de esta carpeta.</p>
@@ -970,7 +1024,7 @@
               <p class="hint">Envía la última versión del plano como PDF adjunto a usuarios activos con teléfono registrado. El archivo podrá descargarse directamente desde WhatsApp. Tamaño máximo de envío: 100 MB.</p>
               @if (whatsappConfigured() === null) { <p class="hint" role="status">Comprobando WhatsApp Business…</p> }
               @else if (!whatsappConfigured()) {
-                <p class="error-text" role="status">{{ whatsappStatusError() || 'WhatsApp Business aún no está configurado. Inicia el backend con start-supabase.cmd -WhatsApp.' }}</p>
+                <p class="error-text" role="status">{{ whatsappStatusError() || 'WhatsApp Business aún no está configurado. Completa WHATSAPP_PHONE_NUMBER_ID y WHATSAPP_ACCESS_TOKEN en back/.env.local y reinicia con iniciar.cmd.' }}</p>
                 <div class="actions"><button type="button" class="btn secondary small" (click)="checkWhatsappStatus(plan)">Comprobar nuevamente</button></div>
               }
             </div>
@@ -1058,7 +1112,7 @@
           </div>
           <footer class="sheet-foot">
             <button type="button" class="btn secondary" (click)="closeDialog()">Cerrar</button>
-            @if (project()?.canEditDocuments) { <button type="button" class="btn" [disabled]="busy()" (click)="openPlanSection(plan, 'new-version')">Subir nueva versión</button> }
+            @if (projectsById().get(plan.projectId)?.canEditDocuments) { <button type="button" class="btn" [disabled]="busy()" (click)="openPlanSection(plan, 'new-version')">Subir nueva versión</button> }
           </footer>
         } @else {
           <div class="sheet-body">

@@ -100,20 +100,36 @@ Copy-Item agent\.env.example agent\.env
 
 1. `compilar.cmd -Preparar` descarga JDK 21, Maven y Node en `.tools`, instala las dependencias, ejecuta las pruebas y compila los tres componentes. Necesita Internet la primera vez.
 2. Antes de iniciar, escribe tu clave de Anthropic en `ANTHROPIC_API_KEY` dentro de `agent\.env`.
-3. `probar-local.cmd` inicia el portal, el core y el agente con una base H2 local. No usa Supabase.
+3. `probar-local.cmd` inicia el portal, el core y el agente con una base H2 local y los PDF en disco. No usa Supabase: sirve para probar sin acceso al proyecto del equipo.
 
 El portal queda en `http://127.0.0.1:4200`. El usuario es `adminlocal` y la contraseña se genera en `back\data\adminlocal.txt`. Mantén la consola abierta. Ctrl+C cierra los tres servicios.
 
 Analizar un plano y preguntar en el chat consumen la API de Anthropic. Las pruebas automáticas no la llaman.
 
+### Con Supabase
+
+```powershell
+.\iniciar.cmd
+```
+
+Inicia los mismos tres servicios con los datos, las cuentas y los PDF en Supabase. No crea ninguna base local.
+
+- Lee `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `DATABASE_USERNAME` y `DATABASE_PASSWORD` de `back\.env.local`. Si falta alguno, se detiene y dice cuál.
+- Exige que todas las migraciones de `supabase/migrations` estén aplicadas. Si falta una tabla, el core no arranca y el mensaje la nombra.
+- La sesión se inicia con una cuenta de PlanoManager creada en Supabase. La cuenta `adminlocal` existe solo en la prueba con H2.
+- Si `back\.env.local` trae `WHATSAPP_PHONE_NUMBER_ID` y `WHATSAPP_ACCESS_TOKEN`, también activa el envío por WhatsApp Business. Al terminar el inicio indica si quedó configurado.
+
+El core usa el perfil `supabase` cuando no se elige otro. H2 arranca solo si se pide, como hace `probar-local.cmd`.
+
 | Comando | Uso |
 | --- | --- |
-| `.\probar-local.cmd` | Inicia todo. Compila antes si falta algún artefacto |
+| `.\iniciar.cmd` | Inicia todo con Supabase. Acepta `-Compilar` y `-ValidarAgente` |
+| `.\probar-local.cmd` | Inicia todo con H2 y disco local. Compila antes si falta algún artefacto |
 | `.\probar-local.cmd -Compilar` | Vuelve a compilar y probar, y luego inicia |
 | `.\probar-local.cmd -ValidarAgente` | Repite las pruebas del agente e inicia sin recompilar Java ni Angular |
 | `.\compilar.cmd` | Compila y prueba sin iniciar |
 
-La [guía técnica](GUIA-TECNICA.md) explica el arranque con Supabase, las variables, las migraciones y la API del core.
+La [guía técnica](GUIA-TECNICA.md) detalla las variables, las migraciones y la API del core.
 
 ## API del agente
 
@@ -149,7 +165,7 @@ Es un prototipo construido durante el hackathon.
 ## Datos y confidencialidad
 
 - Este repositorio no incluye planos, claves de acceso ni los identificadores del proyecto Supabase del equipo.
-- Para leer un plano, el agente envía recortes de la hoja y el texto del OCR a la API de Claude. Las preguntas del chat también pasan por esa API.
+- Para leer un plano, el agente envía recortes de la hoja y el texto del OCR a la API de Claude. Las preguntas del chat viajan a esa API junto con el historial enviado y los datos extraídos de la hoja, sin imágenes ni OCR crudo. Los saludos y agradecimientos sueltos se responden localmente.
 
 ## Documentación
 

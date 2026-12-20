@@ -1,8 +1,10 @@
 package cl.planhub.core.ai.service;
 
+import java.time.Clock;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -15,10 +17,17 @@ public class AnalysisMonitor {
     private static final Logger log = LoggerFactory.getLogger(AnalysisMonitor.class);
     private final AnalysisRepository jobs;
     private final AgentClient agent;
+    private final BatchProgress batches;
 
+    @Autowired
     public AnalysisMonitor(AnalysisRepository jobs, AgentClient agent) {
+        this(jobs, agent, Clock.systemUTC());
+    }
+
+    AnalysisMonitor(AnalysisRepository jobs, AgentClient agent, Clock clock) {
         this.jobs = jobs;
         this.agent = agent;
+        this.batches = new BatchProgress(agent, clock);
     }
 
     // No mantiene una transacción ni una conexión a PostgreSQL mientras espera a FastAPI.
@@ -27,7 +36,9 @@ public class AnalysisMonitor {
         if (!agent.configured()) return;
         for (var job : jobs.findByStateIn(Set.of("queued", "running", "retrying", "archiving"))) {
             try {
-                refresh(job);
+                var progress = batches.status(job.batchId, job.progressJson, job.createdAt);
+                if (progress.isEmpty()) continue;
+                refresh(job, progress.get());
             } catch (ResponseStatusException failure) {
                 if (failure.getStatusCode().value() == 410) job.state = "lost";
                 job.warning = failure.getReason();
@@ -43,12 +54,8 @@ public class AnalysisMonitor {
         }
     }
 
-    private void refresh(Analysis job) {
-        var progress = agent.status(job.batchId);
+    private void refresh(Analysis job, JsonNode progress) {
         String state = progress.path("status").asString("");
-        if (!job.batchId.equals(progress.path("batch_id").asString("")) ||
-            !Set.of("queued", "running", "completed", "partial", "failed").contains(state))
-            throw new IllegalStateException("Lote inesperado");
         job.warning = null;
         job.progressJson = progress.toString();
         if (!state.equals("completed") && !state.equals("partial")) {

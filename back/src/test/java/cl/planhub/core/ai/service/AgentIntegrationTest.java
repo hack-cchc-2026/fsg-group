@@ -89,22 +89,55 @@ class AgentIntegrationTest {
         when(client.status("b")).thenReturn(json.readTree("{\"status\":\"completed\",\"batch_id\":\"b\"}"));
         when(client.document("d")).thenReturn(json.readTree("""
             {"id":"d","pages":[{"page":1,"result":{"page":1,"source_sha256":"abc","page_id":"p",
-            "tables":{},"occurrences":{},"findings":[],"ocr":["privado"]}}]}
-            """));
+            "tables":{},"occurrences":{},"ocr":["privado"],
+            "findings":[{"reason":"Revisar etiqueta","evidence_ids":["a","b"]}],
+            "evidence":[{"id":"a","region":"graphics","raw_value":"XV-01\\r\\nprivado",
+            "fields":{"tag":"XV-DN50-002","text":"privado"},"ocr_sources":["privado"],"crop":"privado","bbox":[1]},
+            {"id":"e","region":"title","raw_value":"privado"},
+            {"id":"b","region":"ocr_candidate","raw_value":"%sprivado","fields":{"tag":12}}],
+            "title":{"drawing_number":"PL-01"},"document_type":"PID","counts":[],
+            "review":{"pending":1,"repairs":[{"evidence_id":"e","region":"title","kind":"corrected",
+            "value":"PL-01","changed":["01"],"note":"Corregido","requires_confirmation":true,
+            "ocr":["privado"],"extra":"privado"}]}}}]}
+            """.formatted("1".repeat(80))));
         when(client.preview("d")).thenReturn(json.readTree("{\"pages\":[]}"));
         new AnalysisMonitor(jobs, client).poll();
         assertEquals("completed", service.status(plan,version,"editor").state());
         when(client.chat(any())).thenAnswer(i -> {
             String payload = json.writeValueAsString(i.getArgument(0, Object.class));
-            assertTrue(payload.contains("\"extraction\""));
+            var body = json.readTree(payload);
+            var sheet = body.path("extraction");
+            assertEquals("PL-01", sheet.path("title").path("drawing_number").asString());
+            assertEquals("PID", sheet.path("document_type").asString());
+            assertTrue(sheet.path("counts").isArray());
+            assertEquals(json.readTree("""
+                [{"id":"a","region":"graphics","raw_value":"XV-01","fields":{"tag":"XV-DN50-002"}},
+                 {"id":"b","region":"ocr_candidate","raw_value":"%s"}]
+                """.formatted("1".repeat(80))), sheet.path("evidence"));
+            assertFalse(payload.contains("ocr_sources"));
+            assertEquals(json.readTree("""
+                {"repairs":[{"evidence_id":"e","region":"title","kind":"corrected","value":"PL-01",
+                "changed":["01"],"note":"Corregido","requires_confirmation":true}]}
+                """), sheet.path("review"));
+            assertEquals(json.readTree("""
+                [{"role":"user","text":"Explícame el plano"},{"role":"assistant","text":"Es un P&ID."}]
+                """), body.path("history"));
+            assertFalse(payload.contains("\"ocr\""));
             assertFalse(payload.contains("privado"));
             assertFalse(payload.contains("editor"));
             return json.readTree("{\"answer\":\"listo\",\"page_id\":\"p\"}");
         });
-        assertEquals("listo", service.chat("editor", new ChatRequest(plan,"¿Qué válvulas hay?",version,1,null))
+        var history = List.of(new ChatRequest.Turn("user", "a".repeat(3000)),
+            new ChatRequest.Turn("assistant", "b".repeat(3000)),
+            new ChatRequest.Turn("user", "Explícame el plano"), new ChatRequest.Turn("assistant", "Es un P&ID."));
+        assertEquals("listo", service.chat("editor", new ChatRequest(plan,"¿Qué válvulas hay?",version,1,null,history))
             .path("answer").asString());
         verify(client, times(1)).document("d");
         assertThrows(ResponseStatusException.class,
-            () -> service.chat("editor", new ChatRequest(plan,"¿Qué válvulas hay?",version,2,null)));
+            () -> service.chat("editor", new ChatRequest(plan,"¿Qué válvulas hay?",version,2,null,null)));
+        var error = assertThrows(ResponseStatusException.class, () -> service.chat("editor",
+            new ChatRequest(plan,"¿Qué válvulas hay?",version,1,null,history.subList(1, 3))));
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(client, times(1)).chat(any());
     }
 }

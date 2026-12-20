@@ -9,6 +9,16 @@ El equipo utilizará el proyecto compartido **ProyectHub** de Supabase. Su esque
 - Node.js 24.15 o superior de la rama 24, o Node.js 26.
 - Acceso autorizado al proyecto ProyectHub para quienes ejecuten el Backend Core.
 
+## Inicio en un paso
+
+Desde la carpeta raíz del proyecto, con `back\.env.local` completo y los artefactos compilados (`.\compilar.cmd -Preparar` la primera vez):
+
+```powershell
+.\iniciar.cmd
+```
+
+Inicia el portal, el core y el agente contra ProyectHub. Si falta una credencial o una migración, se detiene y dice cuál. No crea ninguna base local. Si `back\.env.local` trae `WHATSAPP_PHONE_NUMBER_ID` y `WHATSAPP_ACCESS_TOKEN`, también activa el envío por WhatsApp Business. Los pasos siguientes sirven para iniciar cada parte por separado durante el desarrollo.
+
 ## 1. Iniciar el backend en Windows
 
 Abre una terminal en la carpeta raíz del proyecto y ejecuta:

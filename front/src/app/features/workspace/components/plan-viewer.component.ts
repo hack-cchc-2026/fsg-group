@@ -17,7 +17,11 @@ type PdfLibrary = typeof import('pdfjs-dist');
 const MAX_ZOOM = 12;
 const BASE_PIXELS = 12_000_000;
 const DETAIL_PIXELS = 10_000_000;
-const INSET = { top: 18, right: 18, bottom: 84, left: 18 };
+const INSET = { top: 18, right: 18, bottom: 96, left: 18 };
+const MARK_LABEL: Record<PlanMarkKind, string> = {
+  discrepancy: 'Por confirmar', review: 'Lectura dudosa', repair: 'Corrección',
+  source: 'Referencia', valve: 'Válvula'
+};
 
 let library: Promise<PdfLibrary> | null = null;
 
@@ -65,27 +69,38 @@ function clamp(value: number, min: number, max: number) { return Math.min(max, M
         </div>
       }
       @if (state() === 'ready') {
-        <div class="tools" role="toolbar" aria-label="Controles del plano">
-          @if (pages() > 1) {
-            <button type="button" class="icon-btn small" aria-label="Hoja anterior" title="Hoja anterior" [disabled]="current() <= 1" (click)="go(current() - 1)"><app-icon name="chevron-left" [size]="18" /></button>
-            <span class="where">Hoja {{ current() }} de {{ pages() }}</span>
-            <button type="button" class="icon-btn small" aria-label="Hoja siguiente" title="Hoja siguiente" [disabled]="current() >= pages()" (click)="go(current() + 1)"><app-icon name="chevron-right" [size]="18" /></button>
-            <i aria-hidden="true"></i>
-          }
-          <button type="button" class="icon-btn small" aria-label="Alejar" title="Alejar" [disabled]="zoomLabel() <= 100" (click)="step(-1)"><app-icon name="zoom-out" [size]="18" /></button>
-          <button type="button" class="zoom" aria-label="Ajustar el plano a la ventana" title="Ajustar a la ventana" (click)="reset()">{{ zoomLabel() }} %</button>
-          <button type="button" class="icon-btn small" aria-label="Acercar" title="Acercar" [disabled]="zoomLabel() >= maxZoom" (click)="step(1)"><app-icon name="zoom-in" [size]="18" /></button>
-          @if (marks().length) {
-            <i aria-hidden="true"></i>
-            <button type="button" class="icon-btn small" [attr.aria-pressed]="showMarks()" aria-label="Marcas sobre el plano"
-              [title]="showMarks() ? 'Ocultar marcas' : 'Mostrar marcas'" (click)="showMarks.set(!showMarks())"><app-icon name="scan-search" [size]="18" /></button>
+        <div class="tools">
+          <div class="controls" role="group" aria-label="Controles del plano">
+            @if (pages() > 1) {
+              <button type="button" class="icon-btn small page-step" aria-label="Hoja anterior" title="Hoja anterior" [disabled]="current() <= 1" (click)="go(current() - 1)"><app-icon name="chevron-left" [size]="18" /></button>
+              <select #pageSelect class="where" aria-label="Seleccionar hoja" (change)="go(+pageSelect.value)">
+                @for (number of pageNumbers(); track number) {
+                  <option [value]="number" [selected]="number === current()">Hoja {{ number }} de {{ pages() }}</option>
+                }
+              </select>
+              <button type="button" class="icon-btn small page-step" aria-label="Hoja siguiente" title="Hoja siguiente" [disabled]="current() >= pages()" (click)="go(current() + 1)"><app-icon name="chevron-right" [size]="18" /></button>
+            }
+            <button type="button" class="icon-btn small" aria-label="Alejar" title="Alejar" [disabled]="zoomLabel() <= 100" (click)="step(-1)"><app-icon name="zoom-out" [size]="18" /></button>
+            <button type="button" class="zoom" aria-label="Ajustar el plano a la ventana" title="Ajustar a la ventana" (click)="reset()"><app-icon name="scan" [size]="18" /><span>{{ zoomLabel() }} %</span></button>
+            <button type="button" class="icon-btn small" aria-label="Acercar" title="Acercar" [disabled]="zoomLabel() >= maxZoom" (click)="step(1)"><app-icon name="zoom-in" [size]="18" /></button>
+            @if (marks().length) {
+              <button type="button" class="icon-btn small" [attr.aria-pressed]="showMarks()" aria-label="Marcas sobre el plano"
+                [title]="showMarks() ? 'Ocultar marcas' : 'Mostrar marcas'" (click)="showMarks.set(!showMarks())"><app-icon name="scan-search" [size]="18" /></button>
+            }
+          </div>
+          @if (showMarks() && legend().length) {
+            <div class="legend" role="group" aria-label="Significado de las marcas">
+              @for (entry of legend(); track entry.kind) {
+                <span [class]="'k-' + entry.kind">{{ entry.label }}</span>
+              }
+            </div>
           }
         </div>
       }
     </div>
   `,
   styles: `
-    :host { position: relative; display: block; min-width: 0; min-height: 0; }
+    :host { container-type: inline-size; position: relative; display: block; min-width: 0; min-height: 0; }
     .stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; border-radius: inherit; }
     .stage.dragging { cursor: grabbing; }
     .stage:focus-visible { outline: 2px solid var(--periwinkle-ink); outline-offset: -3px; }
@@ -93,11 +108,11 @@ function clamp(value: number, min: number, max: number) { return Math.min(max, M
     .paper.ready { opacity: 1; }
     .layers { position: absolute; inset: 0; overflow: hidden; }
     .mark { position: absolute; padding: 0; translate: -50% -50%; border-radius: 7px; border: 2px solid var(--c); background: var(--f); cursor: pointer; transition: background-color .18s var(--ease), box-shadow .18s var(--ease); }
-    .mark.k-discrepancy { --c: #e0362c; --f: rgb(240 67 57 / .14); --h: rgb(240 67 57 / .3); }
-    .mark.k-review { --c: #c98516; --f: rgb(225 161 61 / .18); --h: rgb(225 161 61 / .36); }
-    .mark.k-repair { --c: #6469e7; --f: rgb(100 105 231 / .12); --h: rgb(100 105 231 / .28); }
-    .mark.k-source { --c: #0e9ea1; --f: rgb(75 212 214 / .2); --h: rgb(75 212 214 / .4); }
-    .mark.k-valve { --c: #1f9d5c; --f: rgb(47 184 114 / .14); --h: rgb(47 184 114 / .32); }
+    .k-discrepancy { --c: #e0362c; --f: rgb(240 67 57 / .14); --h: rgb(240 67 57 / .3); }
+    .k-review { --c: #c98516; --f: rgb(225 161 61 / .18); --h: rgb(225 161 61 / .36); }
+    .k-repair { --c: #6469e7; --f: rgb(100 105 231 / .12); --h: rgb(100 105 231 / .28); }
+    .k-source { --c: #0e9ea1; --f: rgb(75 212 214 / .2); --h: rgb(75 212 214 / .4); }
+    .k-valve { --c: #1f9d5c; --f: rgb(47 184 114 / .14); --h: rgb(47 184 114 / .32); }
     .mark:hover, .mark:focus-visible { z-index: 3; background: var(--h); }
     .mark:focus-visible { outline: 2px solid var(--charcoal); outline-offset: 2px; }
     .mark.active { z-index: 2; background: var(--h); box-shadow: 0 0 0 5px var(--h); animation: pulse 1.5s var(--ease) 2; }
@@ -105,11 +120,23 @@ function clamp(value: number, min: number, max: number) { return Math.min(max, M
     .mark.below .tag { top: calc(100% + 9px); bottom: auto; }
     .mark:hover .tag, .mark:focus-visible .tag, .mark.active .tag { opacity: 1; }
     .note { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-radius: 999px; background: var(--surface); color: var(--ink-2); font-weight: 500; box-shadow: var(--lift); cursor: default; --btn-soft: var(--card); }
-    .tools { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 999px; background: var(--surface); box-shadow: var(--float); cursor: default; --btn-soft: var(--card); }
-    .tools i { width: 1.5px; height: 22px; margin: 0 4px; background: var(--line-strong); }
-    .where { padding: 0 6px; font-size: .93rem; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .zoom { min-width: 72px; height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; transition: background-color .18s var(--ease); }
+    .tools { position: absolute; z-index: 4; left: 50%; bottom: 10px; translate: -50% 0; width: max-content; max-width: calc(100% - 12px); padding: 5px; border-radius: 26px; background: var(--surface); box-shadow: var(--float); cursor: default; --btn-soft: var(--card); }
+    .controls, .legend { display: flex; align-items: center; justify-content: center; gap: 6px; }
+    .where { width: auto; min-width: 40px; min-height: 40px; padding: 0 32px 0 14px; background-position: right 8px center; border-radius: 999px; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    .zoom { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 999px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .zoom:hover { background: var(--card); }
+    .legend { padding: 4px 8px 2px; flex-wrap: wrap; gap: 2px 12px; font-size: .8rem; color: var(--ink-2); }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend span::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+    @container (max-width: 510px) {
+      .controls { gap: 2px; }
+      .controls .page-step { display: none; }
+      .zoom { padding-inline: 4px; }
+    }
+    @container (max-width: 380px) {
+      .zoom span { display: none; }
+      .legend { font-size: .75rem; gap: 2px 6px; }
+    }
     @keyframes pulse { 50% { box-shadow: 0 0 0 10px transparent; } }
   `
 })
@@ -128,6 +155,7 @@ export class PlanViewer implements OnDestroy {
   readonly maxZoom = MAX_ZOOM * 100;
   state = signal<'loading' | 'ready' | 'error'>('loading');
   pages = signal(0);
+  pageNumbers = computed(() => Array.from({ length: this.pages() }, (_, index) => index + 1));
   current = signal(1);
   zoomLabel = signal(100);
   showMarks = signal(true);
@@ -141,10 +169,14 @@ export class PlanViewer implements OnDestroy {
       return {
         mark, active: active.has(mark.id), below: y0 < 0.08,
         left: (x0 + x1) * 50, top: (y0 + y1) * 50,
-        width: `max(calc(${((x1 - x0) * 100).toFixed(3)}% + 12px), 24px)`,
-        height: `max(calc(${((y1 - y0) * 100).toFixed(3)}% + 12px), 24px)`
+        width: `max(calc(${((x1 - x0) * 100).toFixed(3)}% + 12px), 40px)`,
+        height: `max(calc(${((y1 - y0) * 100).toFixed(3)}% + 12px), 40px)`
       };
     });
+  });
+  legend = computed(() => {
+    const kinds = new Set(this.visibleMarks().map(item => item.mark.kind));
+    return Array.from(kinds, kind => ({ kind, label: MARK_LABEL[kind] }));
   });
 
   private stageRef = viewChild<ElementRef<HTMLDivElement>>('stage');

@@ -5,7 +5,7 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../../../core/services/api.service';
-import type { AnalysisResult, BimGroup, ChatSource, Finding, IfcOutput, Repair, VersionChange, VersionComparison,
+import type { AnalysisResult, AnalysisStatus, Presence, BimGroup, ChatSource, ChatTurn, Finding, IfcOutput, Repair, VersionChange, VersionComparison,
   VersionReview } from '../../../core/services/api.service';
 import type { AccountPage, Profile, UserRole, WhatsappRecipient } from '../../../core/models/user.model';
 import type { Project, ProjectRole, Member } from '../../../core/models/project.model';
@@ -17,7 +17,11 @@ import { Icon } from '../../../shared/icon.component';
 import { PlanViewer } from '../components/plan-viewer.component';
 import type { PlanFocus, PlanMark } from '../components/plan-viewer.component';
 
-interface ChatMessage { role: string; text: string; sources?: ChatSource[] }
+type FindingFilter = 'pending' | 'drawing' | 'reading' | 'resolved' | 'corrections';
+const PRESENCE_COLORS = ['--lavender', '--turquoise', '--green-fill', '--amber-line', '--red-line', '--line-strong'];
+const NAME_ORDER = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+
+interface ChatMessage { role: 'Tú' | 'Asistente'; text: string; sources?: ChatSource[]; suggestions?: string[] }
 interface Preview { id: string; label: string; src: string; remote: boolean }
 /** Hallazgo o corrección tal como se lista junto al plano. */
 interface ReviewCard {
@@ -34,6 +38,33 @@ interface ReviewCard {
 interface ValveRow { id: string; tag: string; order: string; service: string; suggested: string; box: number[] | null }
 
 const RULES: Record<string, string> = {
+  missing_title: 'Dato faltante en la viñeta',
+  layout: 'Plantilla sin confirmar',
+  classification: 'Disciplina sin identificar',
+  missing_table: 'Tabla no encontrada',
+  revision: 'Revisión distinta entre tabla y viñeta',
+  filename: 'Revisión distinta en el nombre del archivo',
+  quantity_review: 'Cantidad por confirmar',
+  arithmetic: 'Subtotal ilegible',
+  total: 'Suma fuera de tolerancia',
+  total_review: 'Fila de total por confirmar',
+  subtotal: 'Subtotal por revisar',
+  units_review: 'Unidades por verificar',
+  invalid_row: 'Fila ilegible',
+  ambiguous_rows: 'Filas repetidas',
+  tag_count: 'Cantidad distinta entre lista y dibujo',
+  tag_pattern: 'Numeración inesperada',
+  symbol_uncertain: 'Símbolo por confirmar',
+  conflicting_label: 'Dos códigos en la misma posición',
+  invalid_contract: 'Lectura fuera de formato',
+  wrong_region: 'Bloque fuera de lugar',
+  reading_blocked: 'Lectura bloqueada',
+  reading_uncertain: 'Lectura dudosa',
+  omitted_row: 'Fila omitida en la lectura',
+  ids_missing: 'Datos faltantes para el IFC',
+  ambiguous_legend: 'Leyenda ambigua',
+  missing_legend: 'Leyenda faltante',
+  legend_conflict: 'Leyenda en conflicto',
   legend_review: 'Leyenda por confirmar',
   tag_difference: 'Etiqueta distinta entre lista y dibujo',
   tag_presence: 'Etiqueta presente en un solo lugar',
@@ -107,12 +138,13 @@ export class Workspace {
   private userRequestId = 0;
   favorites = signal<Plan[]>([]);
   messages = signal<ChatMessage[]>([]);
+  expandedSources = signal<ReadonlySet<number>>(new Set());
   chatOpen = signal(false);
   chatPickerOpen = signal(false);
   chatPlan = signal<Plan | null>(null);
   chatVersion = signal<Revision | null>(null);
   chatPage = signal(1);
-  analysis = signal<import('../../../core/services/api.service').AnalysisStatus | null>(null);
+  analysis = signal<AnalysisStatus | null>(null);
   processing = signal(false);
   canAnalyze = computed(() => this.projects().some(p => p.id === this.chatPlan()?.projectId && p.canEditDocuments));
   canAsk = computed(() => {
@@ -135,7 +167,8 @@ export class Workspace {
   notice = signal('');
   screen = signal<'project' | 'users'>('project');
   newMenu = signal(false);
-  fileMenu = signal<string | null>(null);
+  rowMenu = signal<string | null>(null);
+  editingPlan = signal(false);
   railMenu = signal<'projects' | 'favorites' | null>(null);
   homeTab = signal<'projects' | 'favorites'>('projects');
   projectTab = signal<'content' | 'members'>('content');
@@ -161,7 +194,14 @@ export class Workspace {
   reviewLoaded = signal(false);
   reviewError = signal('');
   reviewObservation = signal('');
-  baseAnalyzed = signal<boolean | null>(null);
+  latestVersion = computed(() => this.revisions().reduce<Revision | null>(
+    (top, revision) => !top || revision.number > top.number ? revision : top, null));
+  latestAnalysis = signal<AnalysisStatus | null>(null);
+  baseAnalyzed = computed(() => {
+    const job = this.latestAnalysis();
+    if (!this.latestVersion()) return false;
+    return job ? job.state === 'completed' || job.state === 'partial' : null;
+  });
   private reviewRefresh = signal(0);
   private reviewPlan = '';
   showAllChanges = signal(false);
@@ -215,21 +255,50 @@ export class Workspace {
     recipient.status === 'READY' && !this.whatsappSent().has(recipient.id)));
   private whatsappRequest = 0;
   filter = signal('');
-  roots = computed(() => this.projects().filter(p => !p.parentId));
-  standaloneSubprojects = computed(() => this.projects().filter(p => p.parentId && !this.roots().some(r => r.id === p.parentId)));
+  descending = signal(false);
+  private sorted<T extends { name: string }>(items: T[]): T[] {
+    const direction = this.descending() ? -1 : 1;
+    return [...items].sort((a, b) => direction * NAME_ORDER.compare(a.name, b.name));
+  }
+
+  private matching<T extends { name: string }>(items: T[]): T[] {
+    const query = this.filter().trim().toLowerCase();
+    return this.sorted(items.filter(item => item.name.toLowerCase().includes(query)));
+  }
+
+  projectsById = computed(() => new Map(this.projects().map(p => [p.id, p] as const)));
+  private folders = computed(() => {
+    const groups = new Map<string, Project[]>();
+    for (const entry of this.sorted(this.projects())) {
+      if (!entry.parentId) continue;
+      const group = groups.get(entry.parentId) ?? [];
+      group.push(entry);
+      groups.set(entry.parentId, group);
+    }
+    return groups;
+  });
+  roots = computed(() => this.sorted(this.projects().filter(p => !p.parentId)));
+  standaloneSubprojects = computed(() => this.sorted(this.projects().filter(p => p.parentId && !this.projectsById().has(p.parentId))));
+  sortedFavorites = computed(() => this.sorted(this.favorites()));
   isFavorite = computed(() => this.favorites().some(p => p.id === this.selected()?.id));
   parentProject = computed(() => this.projects().find(p => p.id === this.project()?.parentId) ?? null);
   folderTargets = computed(() => this.roots().filter(p => p.canManage));
   uploadTargets = computed(() => this.projects().filter(p => p.parentId && p.canEditDocuments));
-  visibleProjects = computed(() => {
+  projectEntries = computed(() => {
     const current = this.project();
-    const entries = current ? this.children(current.id) : [...this.roots(), ...this.standaloneSubprojects()];
-    const query = this.filter().trim().toLowerCase();
-    return entries.filter(p => !query || p.name.toLowerCase().includes(query));
+    return current ? this.children(current.id) : [...this.roots(), ...this.standaloneSubprojects()];
   });
-  visiblePlans = computed(() => {
-    const query = this.filter().trim().toLowerCase();
-    return this.plans().filter(p => !query || p.name.toLowerCase().includes(query));
+  showingFavorites = computed(() => !this.project() && this.homeTab() === 'favorites');
+  planEntries = computed(() => this.showingFavorites() ? this.favorites() : this.plans());
+  visibleProjects = computed(() => this.matching(this.projectEntries()));
+  visiblePlans = computed(() => this.matching(this.planEntries()));
+  listCount = computed(() => {
+    const plans = this.showingFavorites() || !!this.project()?.parentId;
+    const total = plans ? this.planEntries().length : this.projectEntries().length;
+    const shown = plans ? this.visiblePlans().length : this.visibleProjects().length;
+    const mixed = !plans && !this.project() && this.standaloneSubprojects().length > 0;
+    const noun = plans ? 'plano' : this.project() ? 'carpeta' : mixed ? 'elemento' : 'proyecto';
+    return (this.filter().trim() ? shown + ' de ' : '') + total + ' ' + noun + (total === 1 ? '' : 's');
   });
   canCreate = computed(() => !!this.user()?.administrator || this.folderTargets().length > 0 || this.uploadTargets().length > 0);
 
@@ -267,6 +336,16 @@ export class Workspace {
   previewLoading = signal(false);
   previewError = signal('');
   viewerOpen = signal(false);
+  private presencePlan = computed(() => this.viewerOpen() ? this.selected()?.id : undefined);
+  viewers = signal<Presence[]>([]);
+  extraViewers = computed(() => this.viewers().slice(4).map(person => person.username).join(', '));
+
+  viewerColor(username: string) {
+    let hash = 0;
+    for (const char of username) hash = (Math.imul(31, hash) + char.charCodeAt(0)) >>> 0;
+    return 'var(' + PRESENCE_COLORS[hash % PRESENCE_COLORS.length] + ')';
+  }
+
   private objectUrls: string[] = [];
   private previewRequest = 0;
   private previewExpiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -282,7 +361,9 @@ export class Workspace {
   activeMarks = signal<string[]>([]);
   viewerFocus = signal<PlanFocus | null>(null);
   private focusNonce = 0;
+  sheetExpanded = signal(false);
   showAllRepairs = signal(false);
+  findingFilter = signal<FindingFilter>('pending');
   ifcPicks = signal<Record<string, { checked: boolean; asset: string }>>({});
   ifcBusy = signal(false);
   ifcError = signal('');
@@ -291,13 +372,26 @@ export class Workspace {
   canExport = computed(() => !!this.project()?.canEditDocuments);
   comparing = computed(() => this.previews().length > 1 || (this.viewerOpen() && !this.viewedVersionId()));
   analysisLabel = computed(() => {
+    if (!this.latestVersion()) return 'Sin versión';
+    return this.statusLabel(this.latestAnalysis());
+  });
+  chatAnalysisLabel = computed(() => {
     const job = this.analysis();
-    if (!job || this.chatPlan()?.id !== this.selected()?.id) return '—';
+    if (!job) return 'Consultando análisis';
+    if (job.state !== 'completed' && job.state !== 'partial') return this.statusLabel(job);
+    const pending = job.progress?.pending_reviews ?? 0;
+    return pending === 1 ? '1 pendiente' : pending + ' pendientes';
+  });
+  analysisRunning = computed(() => RUNNING.includes(this.analysis()?.state ?? ''));
+
+  private statusLabel(job: AnalysisStatus | null) {
+    if (!job) return 'Sin información';
     if (job.state === 'not_started') return 'Sin analizar';
     if (job.state === 'completed') return 'Completado';
     if (job.state === 'partial') return 'Parcial';
     return RUNNING.includes(job.state) ? 'En proceso · ' + (job.progress?.progress ?? 0) + ' %' : 'Con error';
-  });
+  }
+
   gateTitle = computed(() => {
     const state = this.analysis()?.state ?? '';
     if (state === 'not_started') return 'Esta versión aún no se ha analizado';
@@ -305,6 +399,28 @@ export class Workspace {
     return RUNNING.includes(state) ? 'Hestia está leyendo el plano' : 'El análisis no terminó';
   });
   sheet = computed(() => this.result()?.document.pages.find(page => page.page === this.chatPage())?.result ?? null);
+  sheetIdentity = computed(() => {
+    const sheet = this.sheet();
+    if (!sheet || this.comparing()) return this.project()?.name;
+    const title = sheet.title;
+    const revision = title?.['revision']?.trim().replace(/^rev(?:isión)?\.?\s*/i, '');
+    const page = title?.['sheet']?.trim().replace(/^hoja\s+/i, '').replace(/\s*\/\s*|\s+de\s+/i, ' de ');
+    const total = this.analysis()?.progress?.total_pages || this.result()?.document.pages.length || 1;
+    const label = page && !/^\d+$/.test(page) ? page : (page || this.chatPage()) + ' de ' + total;
+    return [title?.['drawing_number'], revision && 'Rev. ' + revision, 'Hoja ' + label].filter(Boolean).join(' · ');
+  });
+  chatExamples = computed(() => {
+    const sheet = this.sheet();
+    const tables = sheet?.tables;
+    const examples = ['Explícame el plano'];
+    if (sheet?.review?.pending || this.pendingCards().length || sheet?.findings?.some(f => f.requires_confirmation !== false)) {
+      examples.push('¿Qué debo revisar en esta hoja?');
+    }
+    if (tables?.['valve_list']?.length) examples.push('¿Qué válvulas hay y cuántas de cada una?');
+    if (tables?.['steel']?.length || tables?.['steel_summary']?.length) examples.push('¿Cuánto acero lleva?');
+    if (tables?.['revisions']?.length) examples.push('¿Qué cambió en la última revisión?');
+    return examples.slice(0, 4);
+  });
   private evidence = computed(() => new Map((this.sheet()?.evidence ?? []).map(item => [item.id, item] as const)));
   sheetFacts = computed(() => {
     const title = this.sheet()?.title ?? {};
@@ -322,14 +438,37 @@ export class Workspace {
       ...(review?.readings_to_review ?? []).map(finding => this.findingCard(finding, 'review'))
     ];
   });
-  repairCards = computed<ReviewCard[]>(() => {
-    const review = this.sheet()?.review;
-    return [
-      ...(review?.resolved_by_opus ?? []).map(finding => this.findingCard(finding, 'repair')),
-      ...(review?.repairs ?? []).map((repair, index) => this.repairCard(repair, index))
-    ];
+  resolvedCards = computed(() => (this.sheet()?.review?.resolved_by_opus ?? [])
+    .map(finding => this.findingCard(finding, 'repair')));
+  correctionCards = computed(() => (this.sheet()?.review?.repairs ?? [])
+    .map((repair, index) => this.repairCard(repair, index)));
+  findingGroups = computed(() => {
+    const pending = this.pendingCards();
+    return {
+      pending: { title: 'Por confirmar', help: 'Revisa cada caso en el plano.', cards: pending },
+      drawing: { title: 'Del plano', help: 'Comprueba las diferencias del dibujo.', cards: pending.filter(card => card.kind === 'discrepancy') },
+      reading: { title: 'De lectura', help: 'Verifica los datos dudosos.', cards: pending.filter(card => card.kind === 'review') },
+      resolved: { title: 'Resueltos por Hestia', help: 'Hestia aclaró estas dudas.', cards: this.resolvedCards() },
+      corrections: { title: 'Correcciones', help: 'Hestia corrigió estas lecturas.', cards: this.correctionCards() }
+    };
   });
-  shownRepairs = computed(() => this.showAllRepairs() ? this.repairCards() : this.repairCards().slice(0, 4));
+  readonly findingFilters: FindingFilter[] = ['pending', 'drawing', 'reading', 'resolved', 'corrections'];
+  activeGroup = computed(() => this.findingGroups()[this.findingFilter()]);
+  canExpandRepairs = computed(() => ['resolved', 'corrections'].includes(this.findingFilter()) && this.activeGroup().cards.length > 4);
+  shownCards = computed(() => this.canExpandRepairs() && !this.showAllRepairs()
+    ? this.activeGroup().cards.slice(0, 4) : this.activeGroup().cards);
+
+  selectFilter(filter: FindingFilter) {
+    this.findingFilter.set(filter);
+    this.showAllRepairs.set(false);
+    this.clearSelection();
+  }
+
+  private resetFindings() {
+    this.sheetExpanded.set(false);
+    this.findingFilter.set('pending');
+    this.showAllRepairs.set(false);
+  }
   private groups = computed<BimGroup[]>(() => {
     const pages = this.result()?.preview?.pages ?? [];
     const page = pages.find(item => item.source?.page === this.chatPage()) ?? (pages.length === 1 ? pages[0] : undefined);
@@ -386,7 +525,7 @@ export class Workspace {
     };
     const tab = this.viewerTab();
     if (tab === 'findings') {
-      for (const card of [...this.pendingCards(), ...this.repairCards()]) {
+      for (const card of [...this.pendingCards(), ...this.resolvedCards(), ...this.correctionCards()]) {
         card.evidence.forEach(id => add(id, card.kind, card.title));
       }
     } else if (tab === 'ifc') {
@@ -403,12 +542,48 @@ export class Workspace {
   });
 
   constructor() {
+    effect(onCleanup => {
+      const id = this.presencePlan();
+      if (!id) return;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      let request = 0;
+      const signalPresence = async () => {
+        if (document.visibilityState !== 'visible') return;
+        const current = ++request;
+        try {
+          const people = await this.api.presence(id);
+          if (request === current) this.viewers.set(people);
+        } catch {
+          if (request === current) this.viewers.set([]);
+        }
+      };
+      const syncVisibility = () => {
+        clearInterval(timer);
+        request++;
+        if (document.visibilityState === 'visible') {
+          void signalPresence();
+          timer = setInterval(signalPresence, 10_000);
+        } else {
+          this.viewers.set([]);
+        }
+      };
+      document.addEventListener('visibilitychange', syncVisibility);
+      untracked(syncVisibility);
+      onCleanup(() => {
+        document.removeEventListener('visibilitychange', syncVisibility);
+        clearInterval(timer);
+        request++;
+        this.viewers.set([]);
+        void this.api.leavePresence(id).catch(() => {});
+      });
+    });
+
     effect(() => {
-      const plan = this.selected();
-      const version = this.viewedVersionId();
+      const plan = this.viewerOpen() ? this.selected() : this.chatPlan();
+      const version = this.viewerOpen() ? this.viewedVersionId() : this.chatVersion()?.id;
       const job = this.analysis();
       const done = !!job && job.versionId === version && (job.state === 'completed' || job.state === 'partial');
-      const key = this.viewerOpen() && plan && version && done ? plan.id + '/' + version : '';
+      const key = (this.viewerOpen() || this.chatOpen()) && plan && version && done ? plan.id + '/' + version : '';
       untracked(() => void this.loadResult(key));
     });
 
@@ -421,16 +596,16 @@ export class Workspace {
       let timer: ReturnType<typeof setTimeout> | undefined;
       onCleanup(() => { cancelled = true; clearTimeout(timer); });
       this.analysis.set(null);
-      this.chatVersion.set(null);
-      this.changeChatPage(1);
+      this.chatError.set('');
       const load = async () => {
         try {
           const versions = await this.api.revisions(plan.id);
           if (cancelled) return;
           const revision = visible ? versions.find(r => r.id === visible) :
             versions.filter(r => this.isPdf(r)).sort((a, b) => b.number - a.number)[0];
+          if (this.chatVersion()?.id !== revision?.id) this.resetChat(1);
+          this.chatVersion.set(revision ?? null);
           if (!revision) { this.chatError.set('Selecciona una versión PDF.'); return; }
-          this.chatVersion.set(revision);
           const refresh = async () => {
             try {
               const status = await this.api.analysis(plan.id, revision.id);
@@ -449,10 +624,43 @@ export class Workspace {
       void load();
     });
 
+    let latestAnalysisKey = '';
+    effect(onCleanup => {
+      const plan = this.selected();
+      const latest = this.latestVersion();
+      this.analysisRefresh();
+      this.reviewRefresh();
+      const key = plan && latest && this.isPdf(latest) ? plan.id + '/' + latest.id : '';
+      if (key !== latestAnalysisKey) {
+        latestAnalysisKey = key;
+        this.latestAnalysis.set(null);
+      }
+      if (!plan || !latest || !key) return;
+      const live = this.analysis();
+      if (live?.versionId === latest.id && this.chatPlan()?.id === plan.id &&
+          this.chatStatus() === 'ready' && (this.viewerOpen() || this.chatOpen())) {
+        this.latestAnalysis.set(live);
+        return;
+      }
+      let cancelled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      onCleanup(() => { cancelled = true; clearTimeout(timer); });
+      const refresh = async () => {
+        try {
+          const status = await this.api.analysis(plan.id, latest.id);
+          if (cancelled) return;
+          this.latestAnalysis.set(status);
+          if (RUNNING.includes(status.state)) timer = setTimeout(refresh, 3000);
+        } catch {
+          if (!cancelled) this.latestAnalysis.set(null);
+        }
+      };
+      void refresh();
+    });
+
     effect(onCleanup => {
       const plan = this.selected();
       const owner = plan && this.project()?.canEditDocuments ? plan.id : '';
-      const latest = this.revisions().reduce<Revision | null>((top, revision) => !top || revision.number > top.number ? revision : top, null);
       this.reviewRefresh();
       let cancelled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -463,7 +671,6 @@ export class Workspace {
         this.applyReview(null);
         this.reviewLoaded.set(false);
         this.reviewError.set('');
-        this.baseAnalyzed.set(null);
       });
       if (!plan || !owner) return;
       const load = async () => {
@@ -481,10 +688,6 @@ export class Workspace {
         }
       };
       void load();
-      if (!latest) { this.baseAnalyzed.set(false); return; }
-      this.api.analysis(plan.id, latest.id).then(
-        status => { if (!cancelled) this.baseAnalyzed.set(status.state === 'completed' || status.state === 'partial'); },
-        () => { if (!cancelled) this.baseAnalyzed.set(null); });
     });
 
     effect(onCleanup => {
@@ -509,7 +712,8 @@ export class Workspace {
     this.closeMenus();
     this.closeDialog();
     this.filter.set('');
-    this.projectTab.set('content');
+    const section = this.route.snapshot.queryParamMap.get('section');
+    this.projectTab.set(section === 'members' && data.project?.canManage ? 'members' : 'content');
     this.planTab.set('summary');
     this.projects.set(data.projects);
     this.favorites.set(data.favorites);
@@ -530,6 +734,12 @@ export class Workspace {
       this.planDescription = data.plan.description ?? '';
       this.revisions.set(data.revisions);
       this.comments.set(data.comments);
+      if (section === 'edit' || section === 'new-version') {
+        this.attachChatPlan(data.plan);
+        this.editingPlan.set(section === 'edit' && !!data.project?.canEditDocuments);
+        this.focusSection(section === 'edit' ? 'plan-details' : section);
+        return;
+      }
       const requestedVersion = this.route.snapshot.queryParamMap.get('version');
       const pdfVersions = data.revisions.filter(revision => this.isPdf(revision));
       const version = pdfVersions.find(revision => revision.id === requestedVersion)
@@ -548,15 +758,15 @@ export class Workspace {
     return role === 'ADMIN' ? 'Administrador' : this.roles.find(r => r.value === role)?.label ?? role;
   }
 
-  children(id: string) { return this.projects().filter(p => p.parentId === id); }
+  children(id: string) { return this.folders().get(id) ?? []; }
 
   @HostListener('document:click')
-  closeMenus() { this.newMenu.set(false); this.fileMenu.set(null); this.railMenu.set(null); }
+  closeMenus() { this.newMenu.set(false); this.rowMenu.set(null); this.railMenu.set(null); }
 
   toggleRailMenu(event: MouseEvent, menu: 'projects' | 'favorites') {
     event.stopPropagation();
     this.newMenu.set(false);
-    this.fileMenu.set(null);
+    this.rowMenu.set(null);
     this.railMenu.update(open => open === menu ? null : menu);
   }
 
@@ -580,16 +790,16 @@ export class Workspace {
 
   toggleNewMenu(event: MouseEvent) {
     event.stopPropagation();
-    this.fileMenu.set(null);
+    this.rowMenu.set(null);
     this.railMenu.set(null);
     this.newMenu.update(open => !open);
   }
 
-  toggleFileMenu(event: MouseEvent, plan: Plan) {
+  toggleRowMenu(event: MouseEvent, entry: Project | Plan) {
     event.stopPropagation();
     this.newMenu.set(false);
     this.railMenu.set(null);
-    this.fileMenu.update(id => id === plan.id ? null : plan.id);
+    this.rowMenu.update(id => id === entry.id ? null : entry.id);
   }
 
   dialogTitle() {
@@ -598,7 +808,7 @@ export class Workspace {
       case 'project': return 'Crear proyecto';
       case 'folder': return 'Crear carpeta';
       case 'upload': return 'Subir archivo';
-      case 'edit-folder': return 'Editar carpeta';
+      case 'edit-folder': return target?.parentId ? 'Editar carpeta' : 'Editar proyecto';
       case 'delete-project': return target?.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto';
       case 'share': return 'Compartir plano';
       case 'publish': return 'Publicar por WhatsApp';
@@ -890,7 +1100,7 @@ export class Workspace {
     });
   }
 
-  openPlanSection(plan: Plan, section: 'hestia-chat' | 'new-version') {
+  openPlanSection(plan: Plan, section: 'hestia-chat' | 'new-version' | 'edit') {
     this.closeMenus();
     this.closeDialog();
     if (section === 'hestia-chat') {
@@ -902,19 +1112,28 @@ export class Workspace {
       if (this.viewerOpen()) this.setViewerTab('chat');
       return;
     }
-    return this.run(async () => {
-      await this.router.navigate(['/projects', plan.projectId, 'documents', plan.id]);
+    if (this.selected()?.id === plan.id) {
       this.closePreviews();
       this.planTab.set('summary');
-      this.focusSection(section);
+      this.editingPlan.set(section === 'edit' && !!this.project()?.canEditDocuments);
+      this.focusSection(section === 'edit' ? 'plan-details' : section);
+      return;
+    }
+    return this.run(async () => {
+      await this.router.navigate(['/projects', plan.projectId, 'documents', plan.id], { queryParams: { section } });
     });
+  }
+
+  private scrollBehavior(): ScrollBehavior {
+    return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
   }
 
   private focusSection(id: string) {
     requestAnimationFrame(() => {
       const section = document.getElementById(id);
-      section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      section?.scrollIntoView({ behavior: this.scrollBehavior(), block: 'start' });
       if (id === 'hestia-chat') section?.querySelector('textarea')?.focus({ preventScroll: true });
+      if (id === 'plan-details') section?.querySelector('input')?.focus({ preventScroll: true });
     });
   }
 
@@ -946,36 +1165,36 @@ export class Workspace {
     });
   }
 
-  canDeleteProject(project: Project) {
+  canChangeProject(project: Project) {
     return project.parentId ? project.canManage : this.user()?.administrator === true;
   }
 
-  editFolder(folder: Project) {
-    if (!folder.parentId || !folder.canManage) return;
+  editProject(project: Project) {
+    if (!this.canChangeProject(project)) return;
     this.closeMenus();
-    this.dialogProject.set(folder);
-    this.creationName = folder.name;
-    this.creationDescription = folder.description ?? '';
+    this.dialogProject.set(project);
+    this.creationName = project.name;
+    this.creationDescription = project.description ?? '';
     this.dialog.set('edit-folder');
   }
 
-  saveFolder() {
-    const folder = this.dialogProject();
+  saveProject() {
+    const project = this.dialogProject();
     const name = this.creationName.trim();
-    if (!folder || !folder.parentId || !folder.canManage || !name) return;
+    if (!project || !this.canChangeProject(project) || !name) return;
     return this.run(async () => {
-      const updated = await this.api.updateProject(folder.id, name, this.creationDescription.trim());
-      this.projects.update(projects => projects.map(project => project.id === updated.id ? updated : project));
+      const updated = await this.api.updateProject(project.id, name, this.creationDescription.trim());
+      this.projects.update(projects => projects.map(entry => entry.id === updated.id ? updated : entry));
       if (this.project()?.id === updated.id) {
         this.project.set(updated);
       }
       this.closeDialog();
-      this.notice.set('Carpeta actualizada.');
-    }, 'Revisa los datos de la carpeta.', 'Guardando carpeta…');
+      this.notice.set(project.parentId ? 'Carpeta actualizada.' : 'Proyecto actualizado.');
+    }, 'Revisa los datos ingresados.', 'Guardando cambios…');
   }
 
   confirmDeleteProject(project: Project) {
-    if (!this.canDeleteProject(project)) return;
+    if (!this.canChangeProject(project)) return;
     this.closeMenus();
     this.dialogProject.set(project);
     this.dialog.set('delete-project');
@@ -983,7 +1202,7 @@ export class Workspace {
 
   deleteProject() {
     const target = this.dialogProject();
-    if (!target || !this.canDeleteProject(target)) return;
+    if (!target || !this.canChangeProject(target)) return;
     return this.run(async () => {
       await this.api.deleteProject(target.id);
       this.closeDialog();
@@ -1107,6 +1326,7 @@ export class Workspace {
     this.previewLoading.set(false);
     this.previewError.set('');
     this.viewerTab.set('findings');
+    this.resetFindings();
     this.clearSelection();
     this.ifcPicks.set({});
     this.ifcOutput.set(null);
@@ -1120,6 +1340,7 @@ export class Workspace {
   }
 
   private clearDocument() {
+    this.editingPlan.set(false);
     this.analyzeRevision = false;
     this.reviewRevision = false;
     this.selected.set(null);
@@ -1147,6 +1368,13 @@ export class Workspace {
     this.members.set(members);
     this.memberName = '';
     this.clearDocument();
+  }
+
+  openMembers(project: Project) {
+    this.closeMenus();
+    return this.run(async () => {
+      await this.router.navigate(['/projects', project.id], { queryParams: { section: 'members' } });
+    });
   }
 
   selectProject(project: Project) {
@@ -1251,6 +1479,7 @@ export class Workspace {
     this.projects.set(await this.api.projects());
     const project = this.projects().find(p => p.id === projectId);
     this.favorites.set(await this.api.favorites());
+    if (project && !this.project()) return;
     if (project) {
       if (this.selected()) await this.router.navigate(['/projects', project.id]);
       else await this.loadProject(project);
@@ -1275,15 +1504,22 @@ export class Workspace {
     return this.selectPlan(plan);
   }
 
+  togglePlanEditor(plan: Plan) {
+    this.planName = plan.name;
+    this.planDescription = plan.description ?? '';
+    this.editingPlan.update(open => !open);
+  }
+
   updatePlan() {
     const plan = this.selected();
     if (!plan) return;
     return this.run(async () => {
       const updated = await this.api.updatePlan(plan.id, this.planName, this.planDescription);
       this.selected.set(updated);
+      this.editingPlan.set(false);
       this.plans.set(await this.api.plans(plan.projectId));
       this.favorites.set(await this.api.favorites());
-      this.notice.set('Metadatos actualizados.');
+      this.notice.set('Se actualizaron los datos del plano.');
     });
   }
 
@@ -1533,16 +1769,27 @@ export class Workspace {
     }
   }
 
-  attachChatPlan(plan: Plan) {
-    if (this.chatPlan()?.id !== plan.id) { this.messages.set([]); this.question = ''; }
+  attachChatPlan(plan: Plan | null) {
+    if (this.chatPlan()?.id !== plan?.id) {
+      this.analysis.set(null);
+      this.chatVersion.set(null);
+      this.resetChat(1);
+    }
     this.chatPlan.set(plan);
     this.chatPickerOpen.set(false);
   }
 
   changeChatPage(page: number) {
+    if (page !== this.chatPage()) this.resetChat(page);
+  }
+
+  private resetChat(page: number) {
     this.chatPage.set(page);
+    this.question = '';
     this.focusTag = undefined;
     this.messages.set([]);
+    this.expandedSources.set(new Set());
+    this.resetFindings();
     this.chatError.set('');
     this.clearSelection();
     this.ifcOutput.set(null);
@@ -1565,32 +1812,45 @@ export class Workspace {
     }
   }
 
-  async ask() {
+  private chatHistory(): ChatTurn[] {
+    const messages = this.messages();
+    const history: ChatTurn[] = [];
+    let remaining = 6000;
+    for (let i = messages.length - 1; i > 0 && history.length < 12; i--) {
+      const user = messages[i - 1], assistant = messages[i];
+      if (user.role !== 'Tú' || assistant.role !== 'Asistente') continue;
+      const reply = assistant.text.slice(0, 4000);
+      remaining -= user.text.length + reply.length;
+      if (remaining < 0) break;
+      history.unshift({ role: 'user', text: user.text }, { role: 'assistant', text: reply });
+      i--;
+    }
+    return history;
+  }
+
+  async ask(prompt?: string) {
     const plan = this.chatPlan();
-    const text = this.question.trim();
+    const text = (prompt ?? this.question).trim();
     const version = this.chatVersion();
     const page = this.chatPage();
     if (!plan || !version || !this.canAsk() || text.length < 3 || this.chatSending()) return;
+    const conversation = this.messages();
     this.chatSending.set(true);
     this.chatError.set('');
     try {
-      const response = await this.api.chat(plan.id, version.id, page, text, this.focusTag);
-      if (this.destroyRef.destroyed || this.chatPlan()?.id !== plan.id ||
-          this.chatVersion()?.id !== version.id || this.chatPage() !== page) return;
+      const response = await this.api.chat(plan.id, version.id, page, text, this.focusTag, this.chatHistory());
+      if (this.destroyRef.destroyed || this.messages() !== conversation) return;
       this.focusTag = response.focus_tag ?? undefined;
-      // El agente repite cada registro como una línea de la respuesta. Aquí se muestran una sola vez, como fuentes.
       const sources = response.sources ?? [];
-      const listed = new Set(sources.map(source => (source.requires_confirmation ? 'Por revisar · ' : '') + source.text));
-      const intro = response.answer.split('\n').filter(line => !listed.has(line)).join('\n').trim();
-      const reply = intro || (sources.length === 1 ? 'Encontré 1 registro en esta hoja.' : 'Encontré ' + sources.length + ' registros en esta hoja.');
       this.messages.update(messages => [...messages, { role: 'Tú', text },
-        { role: 'Asistente', text: sources.length ? reply : response.answer, sources }]);
-      this.question = '';
+        { role: 'Asistente', text: response.answer, sources, suggestions: response.suggestions ?? [] }]);
+      if (!prompt) this.question = '';
       this.chatStatus.set('ready');
       this.clearSelection();
       if (this.viewerOpen() && sources.length === 1) this.selectSource('m' + (this.messages().length - 1) + '-s0', sources[0]);
       this.scrollChat();
     } catch (error) {
+      if (this.destroyRef.destroyed || this.messages() !== conversation) return;
       if (error instanceof HttpErrorResponse && (error.status === 502 || error.status === 503 || error.status === 0)) {
         this.chatStatus.set('unavailable');
       } else {
@@ -1610,7 +1870,7 @@ export class Workspace {
   private scrollChat() {
     requestAnimationFrame(() => {
       const body = document.querySelector('.hestia-body');
-      body?.scrollTo({ top: body.scrollHeight, behavior: 'smooth' });
+      body?.scrollTo({ top: body.scrollHeight, behavior: this.scrollBehavior() });
     });
   }
 
@@ -1622,7 +1882,7 @@ export class Workspace {
     this.ifcPicks.set({});
     this.ifcOutput.set(null);
     this.ifcError.set('');
-    this.showAllRepairs.set(false);
+    this.resetFindings();
     if (!key) { this.resultState.set('idle'); return; }
     const [plan, version] = key.split('/');
     this.resultState.set('loading');
@@ -1650,20 +1910,22 @@ export class Workspace {
 
   private findingCard(finding: Finding, kind: ReviewCard['kind']): ReviewCard {
     const evidence = (finding.evidence_ids ?? []).filter(id => this.evidence().get(id)?.pdf_bbox?.length === 4);
+    const reason = finding.reason.replace(/^Revisión manual · (\w+) · /, (prefix, region: string) =>
+      Object.hasOwn(REGIONS, region) ? 'Revisión manual · ' + REGIONS[region] + ' · ' : prefix);
     return {
       id: finding.id, kind, evidence, changed: [],
-      title: RULES[finding.rule] ?? finding.rule.replaceAll('_', ' '),
+      title: Object.hasOwn(RULES, finding.rule) ? RULES[finding.rule] : 'Revisión pendiente',
       subject: [...new Set((finding.evidence_ids ?? []).map(id => this.evidenceLabel(id)).filter(Boolean))].join(' · '),
-      text: kind === 'repair' ? finding.resolution || finding.reason : finding.reason,
-      chip: kind === 'repair' ? 'Opus' : finding.origin === 'drawing' ? 'Plano' : 'Lectura'
+      text: kind === 'repair' ? finding.resolution || reason : reason,
+      chip: kind === 'repair' ? 'Hestia' : kind === 'discrepancy' ? 'Plano' : 'Lectura'
     };
   }
 
   private repairCard(repair: Repair, index: number): ReviewCard {
     return {
-      id: 'repair-' + index, kind: 'repair', chip: 'Opus', changed: repair.changed ?? [],
+      id: 'repair-' + index, kind: 'repair', chip: 'Hestia', changed: repair.changed ?? [],
       evidence: this.evidence().get(repair.evidence_id)?.pdf_bbox?.length === 4 ? [repair.evidence_id] : [],
-      title: (REGIONS[repair.region ?? ''] ?? 'Lectura') + (repair.kind === 'omitted_by_ocr' ? ' · texto omitido por el OCR' : ' · lectura corregida'),
+      title: (REGIONS[repair.region ?? ''] ?? 'Lectura') + (repair.kind === 'omitted_by_ocr' ? ' · texto omitido en la lectura' : ' · lectura corregida'),
       subject: '',
       text: repair.note || (repair.value ?? '').slice(0, 160)
     };
@@ -1684,6 +1946,15 @@ export class Workspace {
 
   selectCard(card: ReviewCard) { this.locate(card.id, card.evidence); }
 
+  toggleSources(index: number) {
+    this.expandedSources.update(open => {
+      const next = new Set(open);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }
+
   selectSource(key: string, source: ChatSource) {
     if (this.viewerOpen()) this.locate(key, (source.evidence_ids ?? []).filter(id => this.evidence().get(id)?.pdf_bbox?.length === 4));
   }
@@ -1695,8 +1966,11 @@ export class Workspace {
     let item = mark.id;
     let evidence = [mark.id];
     if (this.viewerTab() === 'findings') {
-      const card = this.pendingCards().find(entry => entry.evidence.includes(mark.id)) ??
-        this.repairCards().find(entry => entry.evidence.includes(mark.id));
+      const matches = (entry: ReviewCard) => entry.evidence.includes(mark.id);
+      const filter = [this.findingFilter(), ...this.findingFilters].find(key => this.findingGroups()[key].cards.some(matches));
+      if (!filter) return;
+      this.findingFilter.set(filter);
+      const card = this.activeGroup().cards.find(matches);
       if (!card) return;
       if (card.kind === 'repair') this.showAllRepairs.set(true);
       item = card.id;
@@ -1706,12 +1980,15 @@ export class Workspace {
       item = '';
       for (let index = messages.length - 1; index >= 0 && !item; index--) {
         const position = (messages[index].sources ?? []).findIndex(source => source.evidence_ids?.includes(mark.id));
-        if (position >= 0) item = 'm' + index + '-s' + position;
+        if (position >= 0) {
+          item = 'm' + index + '-s' + position;
+          if (!this.expandedSources().has(index)) this.toggleSources(index);
+        }
       }
     }
     this.activeItem.set(item);
     this.activeMarks.set(evidence);
-    requestAnimationFrame(() => document.getElementById('item-' + item)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    requestAnimationFrame(() => document.getElementById('item-' + item)?.scrollIntoView({ block: 'nearest', behavior: this.scrollBehavior() }));
   }
 
   onViewerPage(page: number) {

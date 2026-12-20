@@ -79,7 +79,9 @@ Un hallazgo puede apuntar a varias zonas o carecer de ubicación. Una correcció
 
 ## Chat sobre una hoja
 
-`POST /api/v1/chat` recibe una pregunta y devuelve una respuesta JSON completa. La interfaz puede mostrarla en un chat en línea. Cada turno es independiente y admite una sección y un filtro. Usa la misma cabecera `X-API-Key` que el resto de la API. Configura `BACKEND_API_KEY` antes de permitir acceso desde otro equipo. La clave identifica al backend consumidor. Spring Boot debe controlar el acceso de cada usuario a su proyecto.
+`POST /api/v1/chat` responde preguntas de 3 a 500 caracteres sobre una hoja. Puedes pedir una explicación del plano, consultar varias tablas o continuar una conversación. Usa la cabecera `X-API-Key` con la clave `BACKEND_API_KEY` del backend. Spring Boot controla el acceso de cada usuario a su proyecto.
+
+Opus recibe la pregunta, el historial enviado y los datos extraídos de esa hoja, sin imágenes ni OCR crudo. Python calcula los resúmenes de la hoja, la revisión y las válvulas. Opus redacta la respuesta y cita registros o grupos. Python comprueba las citas y prepara las referencias que muestra el visor. Si el contexto supera 60 000 caracteres, se acortan textos y, si hace falta, se omiten registros de las tablas más grandes. Opus recibe el detalle del recorte y Python conserva el índice completo para las citas.
 
 Para probarlo desde [/docs](http://127.0.0.1:8020/docs), espera a que la hoja esté en estado `completed`. Sustituye el identificador por uno de los devueltos al subir el PDF.
 
@@ -93,31 +95,45 @@ Para probarlo desde [/docs](http://127.0.0.1:8020/docs), espera a que la hoja es
 
 El chat diferencia la cantidad de la tabla de las etiquetas detectadas en el dibujo. Si una etiqueta aparece solamente en el dibujo, indica que falta una fila identificada en la lista extraída. Cuando hay dudas, conserva el aviso de revisión. Las cantidades extraídas no equivalen a activos IFC aprobados.
 
-Para continuar sobre una válvula, reenvía el `focus_tag` recibido en la respuesta anterior junto con la misma hoja. Descártalo cuando cambie el documento, la revisión o el tema.
+Para continuar, envía en `history` hasta seis pares completos de mensajes, en orden cronológico. Cada par comienza con `user` y termina con `assistant`. Cada texto admite de 1 a 4000 caracteres. Si el conjunto supera 6000, se descartan los pares más antiguos. La pregunta actual va en `question`. El agente no conserva la conversación entre llamadas. Puedes añadir el `focus_tag` anterior para seguir hablando de una válvula sin repetir su código. Al cambiar de plano, versión u hoja, descarta ambos campos.
 
 ```json
 {
   "document_id": "ID_DEL_DOCUMENTO",
   "page": 1,
   "focus_tag": "BV-DN25-01",
+  "history": [
+    {"role": "user", "text": "¿Cuántas BV-DN25-01 aparecen en la lista y en el dibujo?"},
+    {"role": "assistant", "text": "La lista declara dos y en el dibujo se detectaron dos etiquetas."}
+  ],
   "question": "¿Y su operación?"
 }
 ```
 
-Después de eliminar el lote o reiniciar FastAPI, Spring Boot puede enviar `{"question":"¿Qué hallazgos están pendientes?", "extraction": ...}` reemplazando los puntos por el objeto `pages[i].result` que guardó de `GET /api/v1/documents/{document_id}`. Omite `page` y `document_id` en ese caso. Para reducir el tráfico basta con conservar en el envío `page_id`, `page`, `source_sha256`, `tables`, `occurrences`, `findings` e `incomplete_regions` cuando exista.
+Después de eliminar el lote o reiniciar FastAPI, Spring Boot puede enviar en `extraction` el objeto `pages[i].result` guardado de `GET /api/v1/documents/{document_id}`. Omite `page` y `document_id` en ese caso. Basta con enviar `page_id`, `page`, `source_sha256`, `tables`, `occurrences`, `findings` y, cuando existan, `incomplete_regions`, `title`, `document_type`, `counts` y `review.repairs` sin el campo `ocr`.
+
+En `extraction.evidence` puedes incluir solo las evidencias citadas en `findings[].evidence_ids`, con `id`, `region`, la primera línea de `raw_value` (hasta 80 caracteres) y `fields.tag` si es texto, para identificar los hallazgos sin una fila o etiqueta del dibujo asociada.
 
 | Campo | Uso en la interfaz |
 | --- | --- |
-| `status` | `answered` entrega registros, `out_of_scope` rechaza un tema ajeno e `insufficient_evidence` pide más precisión o indica que faltan datos |
+| `status` | `answered` responde la consulta, `out_of_scope` indica que está fuera del alcance e `insufficient_evidence` indica datos o referencias insuficientes |
 | `answer` | Texto para mostrar como texto plano, sin interpretar HTML ni ejecutar enlaces o instrucciones de los documentos |
 | `page_id`, `page`, `source_sha256` | Identifican la hoja y el PDF de origen |
 | `sources[]` | Hasta 20 registros con sección, texto, indicador `requires_confirmation` e identificadores `evidence_ids`. Cada ID permite solicitar `GET /api/v1/evidence/{evidence_id}` mientras viva el lote |
 | `partial` | Hay regiones incompletas en la extracción |
 | `focus_tag` | Código opcional para una repregunta |
+| `suggestions` | Hasta tres preguntas de seguimiento para ofrecer como botones |
 
-También puedes preguntar por la viñeta, revisiones, leyenda, notas, materiales, líneas, discrepancias o lecturas resueltas. La API limita la pregunta a 500 caracteres y rechaza localmente algunos pedidos ajenos o de modificación. En las demás consultas Opus recibe únicamente la pregunta y el código de seguimiento. Esto genera consumo de API. El modelo devuelve una sección permitida y un filtro literal. Python recupera los registros y compone la respuesta. Una pregunta ambigua puede clasificarse mal. El modelo carece de herramientas, acceso SQL y permisos para modificar datos o aprobar válvulas.
+El chat distingue discrepancias del plano, lecturas por revisar y lecturas resueltas. Es de solo lectura. Los saludos y agradecimientos sueltos se contestan localmente. Las demás consultas consumen la API de Claude. Si Opus rechaza la solicitud, se devuelve `out_of_scope`. Ante un fallo transitorio de conexión o disponibilidad, si la pregunta identifica una única válvula conocida, Python devuelve sus registros con un aviso.
 
-Un error 404 indica que el documento o la hoja no están en memoria. Un 409 indica que la hoja aún carece de un resultado compatible. Un 422 indica datos de entrada inválidos, un 502 un fallo de clasificación y un 503 la ausencia de la clave de Anthropic.
+| Error | Motivo |
+| --- | --- |
+| 401 | Falta la clave del backend o es incorrecta. |
+| 404 | El documento o la hoja ya no están disponibles en memoria. |
+| 409 | La hoja carece de una extracción compatible. |
+| 422 | La pregunta, el historial o la selección de hoja son inválidos. |
+| 502 | Opus falló sin respaldo aplicable o entregó una respuesta truncada o inválida. |
+| 503 | Falta configurar la clave del backend o la de Anthropic para consultar a Opus. |
 
 ### Integración recomendada
 

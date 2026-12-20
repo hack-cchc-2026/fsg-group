@@ -1,6 +1,8 @@
 package cl.planhub.core.collaboration.controller;
 
 import cl.planhub.core.collaboration.service.CollaborationService;
+import cl.planhub.core.collaboration.service.PresenceService;
+import cl.planhub.core.collaboration.dto.PresenceView;
 import cl.planhub.core.collaboration.service.WhatsappService;
 import cl.planhub.core.collaboration.dto.CommentView;
 import cl.planhub.core.collaboration.dto.CommentRequest;
@@ -22,9 +24,23 @@ import org.springframework.web.server.ResponseStatusException;
 public class CollaborationController {
     private final CollaborationService collaboration;
     private final WhatsappService whatsapp;
-    public CollaborationController(CollaborationService collaboration, WhatsappService whatsapp) {
+    private final PresenceService presence;
+
+    public CollaborationController(CollaborationService collaboration, WhatsappService whatsapp, PresenceService presence) {
         this.collaboration = collaboration;
         this.whatsapp = whatsapp;
+        this.presence = presence;
+    }
+
+    @PutMapping("/documents/{id}/presence")
+    public List<PresenceView> signal(@PathVariable UUID id, Principal user) {
+        return presence.signal(id, user.getName());
+    }
+
+    @DeleteMapping("/documents/{id}/presence")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void leave(@PathVariable UUID id, Principal user) {
+        presence.leave(id, user.getName());
     }
 
     @GetMapping("/whatsapp/status")

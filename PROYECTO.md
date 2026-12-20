@@ -27,7 +27,7 @@ flowchart LR
 | Base de datos | PostgreSQL en Supabase para perfiles, proyectos, roles y metadatos |
 | Archivos | Supabase Storage privado, con almacenamiento local en desarrollo |
 | Hestia IA | Servicio agéntico externo consumido a través del core |
-| Desarrollo local | H2, autenticación HTTP Basic y almacenamiento privado en disco |
+| Prueba sin Supabase | H2, autenticación HTTP Basic y almacenamiento privado en disco. Solo arranca cuando se pide, con `probar-local.cmd` |
 
 El proyecto compartido de Supabase se llama **ProyectHub**. Angular consume la API del core, que centraliza la autorización y las reglas de negocio antes de consultar información, recuperar archivos o invocar el servicio de IA.
 

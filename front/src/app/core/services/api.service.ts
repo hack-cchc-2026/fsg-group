@@ -7,6 +7,8 @@ import type { Member, Project, ProjectRole } from '../models/project.model';
 import type { Plan, Revision } from '../models/plan.model';
 import type { Comment } from '../models/comment.model';
 
+export interface Presence { username: string; self: boolean; since: string }
+
 export interface AnalysisStatus {
   versionId: string;
   state: string;
@@ -47,7 +49,10 @@ export interface Repair {
 export interface SheetResult {
   evidence?: Evidence[] | null;
   title?: Record<string, string | null> | null;
+  tables?: Record<string, unknown[]> | null;
+  findings?: Finding[] | null;
   review?: {
+    pending?: number;
     discrepancies?: Finding[] | null;
     readings_to_review?: Finding[] | null;
     resolved_by_opus?: Finding[] | null;
@@ -77,12 +82,15 @@ export interface ChatSource {
   requires_confirmation?: boolean;
 }
 
+export interface ChatTurn { role: 'user' | 'assistant'; text: string }
+
 export interface ChatAnswer {
   status?: 'answered' | 'out_of_scope' | 'insufficient_evidence';
   answer: string;
   focus_tag?: string | null;
   partial?: boolean;
   sources?: ChatSource[] | null;
+  suggestions?: string[] | null;
 }
 
 export interface IfcConfirmation { evidenceId: string; assetId: string; confirmSymbolAndIdentity: true }
@@ -269,6 +277,8 @@ export class Api {
     return this.post<{ url: string | null; expiresIn: number }>('/documents/' + id + '/versions/' + versionId + '/preview', {});
   }
 
+  presence(planId: string) { return this.put<Presence[]>('/documents/' + planId + '/presence', {}); }
+  leavePresence(planId: string) { return this.delete('/documents/' + planId + '/presence'); }
   comments(id: string) { return this.get<Comment[]>('/documents/' + id + '/comments'); }
   comment(id: string, message: string, revisionId: string | null) {
     return this.post<Comment>('/documents/' + id + '/comments', { message, revisionId });
@@ -293,8 +303,8 @@ export class Api {
       responseType: 'blob'
     }));
   }
-  chat(planId: string, versionId: string, page: number, message: string, focusTag?: string) {
-    return this.post<ChatAnswer>('/chat', { planId, versionId, page, message, focusTag });
+  chat(planId: string, versionId: string, page: number, message: string, focusTag?: string, history?: ChatTurn[]) {
+    return this.post<ChatAnswer>('/chat', { planId, versionId, page, message, focusTag, history });
   }
   chatStatus() { return this.get<{ configured: boolean }>('/chat/status'); }
 }

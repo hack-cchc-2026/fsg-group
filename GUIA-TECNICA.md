@@ -8,11 +8,15 @@ PlanHub es un repositorio colaborativo de planos de construcción con proyectos,
 
 Consulta [PROYECTO.md](PROYECTO.md) para conocer la arquitectura, el modelo de datos, las funcionalidades y la matriz de permisos. La referencia original es [arquitectura_planos.pdf](Informacion/arquitectura_planos.pdf).
 
-**Prueba local en Windows.** Desde la raíz de esta copia ejecuta `.\probar-local.cmd -Compilar`. Necesita Internet para obtener las herramientas y dependencias la primera vez. El script compila y prueba el agente Python y el backend Java, construye Angular e inicia los tres servicios con H2 local. No modifica Supabase. El acceso es en http://127.0.0.1:4200 con el usuario `adminlocal` y la contraseña generada en `back/data/adminlocal.txt`. Mantén la consola abierta. Ctrl+C cierra los procesos.
+**Inicio con Supabase en Windows.** Desde la raíz de esta copia ejecuta `.\iniciar.cmd`. Inicia el agente, el core con el perfil `supabase` y el portal en http://127.0.0.1:4200. Lee `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `DATABASE_USERNAME` y `DATABASE_PASSWORD` de `back/.env.local`. Si falta alguna, se detiene y la nombra. Los datos, las cuentas y los PDF quedan en Supabase y no se crea ninguna base local. Se entra con una cuenta de PlanoManager creada en Supabase. Acepta `-Compilar` y `-ValidarAgente`, igual que el lanzador de prueba.
+
+**Prueba local en Windows, sin Supabase.** Desde la raíz de esta copia ejecuta `.\probar-local.cmd -Compilar`. Necesita Internet para obtener las herramientas y dependencias la primera vez. El script compila y prueba el agente Python y el backend Java, construye Angular e inicia los tres servicios con H2 local. No modifica Supabase. El acceso es en http://127.0.0.1:4200 con el usuario `adminlocal` y la contraseña generada en `back/data/adminlocal.txt`. Mantén la consola abierta. Ctrl+C cierra los procesos.
 
 Para compilar sin arrancar, usa `.\compilar.cmd -Preparar`. Las herramientas faltantes se descargan y verifican en `.tools`. Los artefactos quedan en `back/target` y `front/dist/planhub`. El lanzador local usa el agente de `agent/` en `127.0.0.1:8020` y Spring Boot en `127.0.0.1:8080`. Evita iniciar una segunda instancia en esos puertos. La consola se mantiene abierta y los registros se escriben en `back/data`.
 
-En un clon nuevo instala Python 3.12 y ejecuta `.\compilar.cmd -Preparar`. Luego configura `agent/.env` a partir de `agent/.env.example` y ejecuta `.\agent\.venv\Scripts\python.exe .\agent\generar_key.py`. Para procesar planos necesitas `ANTHROPIC_API_KEY` en el archivo del agente. El lanzador H2 toma la clave del backend de ese archivo. El perfil Supabase usa `back/.env.local` y requiere la migración del apartado 8.
+En un clon nuevo instala Python 3.12 y ejecuta `.\compilar.cmd -Preparar`. Luego configura `agent/.env` a partir de `agent/.env.example` y ejecuta `.\agent\.venv\Scripts\python.exe .\agent\generar_key.py`. Para procesar planos necesitas `ANTHROPIC_API_KEY` en el archivo del agente. Los dos lanzadores toman la clave del backend de ese archivo. El perfil Supabase usa `back/.env.local` y requiere todas las migraciones del apartado 3.
+
+El core usa el perfil `supabase` cuando no se elige ninguno. H2 solo arranca si se pide el perfil `local`, que es lo que hace `probar-local.cmd`. Así un inicio sin configurar falla al conectar en vez de crear otra base en `back/data`.
 
 | Carpeta | Contenido |
 | --- | --- |
@@ -45,6 +49,8 @@ npm.cmd -v
 ```
 
 ## 2. Arranque con Supabase (Windows)
+
+Para iniciar los tres servicios en un paso usa `.\iniciar.cmd` desde la raíz. Los pasos siguientes inician cada servicio por separado.
 
 ### Backend
 
@@ -145,10 +151,10 @@ Los PDF se pueden visualizar y comparar en el navegador. La barra de carga muest
 
 ## 4. Desarrollo sin Supabase
 
-Para trabajar con H2, abre una terminal nueva dentro de `back`, activa el perfil local e inicia el administrador de prueba:
+La forma directa es `.\probar-local.cmd` desde la raíz. Para iniciar solo el core con H2, abre una terminal nueva dentro de `back`, activa el perfil local e inicia el administrador de prueba. Sin esa variable el core intenta conectarse a Supabase:
 
 ```powershell
-$env:SPRING_PROFILES_ACTIVE = "default"
+$env:SPRING_PROFILES_ACTIVE = "local"
 $env:PLANHUB_ADMIN_USERNAME = "admin"
 $env:PLANHUB_ADMIN_EMAIL = "admin@planhub.local"
 $env:PLANHUB_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new("", (Read-Host "Contraseña inicial" -AsSecureString)).Password
@@ -224,9 +230,13 @@ La respuesta incluye `content`, `page`, `size`, `totalElements` y `totalPages`. 
 | DELETE | `/api/documents/{id}/version-reviews/{reviewId}` | Descartar la versión en revisión |
 | GET | `/api/documents/{id}/versions/{versionId}/changes` | Cambios detectados al publicar esa versión |
 | GET, POST | `/api/documents/{id}/comments` | Consultar o publicar comentarios |
+| PUT | `/api/documents/{id}/presence` | Registrar una señal y consultar quién está viendo el plano |
+| DELETE | `/api/documents/{id}/presence` | Retirar del plano la presencia de quien llama |
 | GET | `/api/users/me/favorites` | Consultar favoritos autorizados |
 | PUT, DELETE | `/api/users/me/favorites/{id}` | Guardar o retirar favorito |
 | POST | `/api/chat` | Consultar Hestia IA sobre un plano autorizado |
+
+La presencia vive en memoria del core y caduca a los 30 segundos sin recibir una señal. Dos personas se ven entre sí cuando sus navegadores usan el mismo core. Si cada integrante inicia su propio core contra la misma base de Supabase, cada core lleva su propia lista.
 
 ### Códigos frecuentes
 
@@ -245,7 +255,9 @@ La respuesta incluye `content`, `page`, `size`, `totalElements` y `totalPages`. 
 
 Spring Boot aplica los permisos de PlanHub. FastAPI recibe el PDF para analizarlo y la hoja extraída para responder preguntas. La llamada a FastAPI lleva `X-API-Key`. En `back/.env.local` define `PLANOS_API_URL` con la base HTTPS del túnel o `http://127.0.0.1:8020/api/v1`, y `PLANOS_API_KEY` con el valor de `BACKEND_API_KEY`. Si cambia la dirección del túnel, actualiza la URL y reinicia Spring. La configuración no llega a Angular.
 
-En Supabase aplica primero la migración `supabase/migrations/20261219000800_plan_analyses.sql` sobre el esquema previo de PlanHub. La migración crea dos tablas con RLS para uso por la conexión JDBC del backend. El perfil Supabase valida el esquema al iniciar. H2 crea sus tablas automáticamente.
+En Supabase aplica primero las migraciones `supabase/migrations/20261219000800_plan_analyses.sql` y `supabase/migrations/20261220000100_version_reviews.sql` sobre el esquema previo de PlanHub. Crean tres tablas con RLS para uso por la conexión JDBC del backend. El perfil Supabase valida el esquema al iniciar. H2 crea sus tablas automáticamente.
+
+Cada core consulta a su propio agente el estado de los análisis y de las revisiones de versión en curso, y anota en el avance la hora de cada consulta (`checked_at`). Varios integrantes pueden iniciar un core contra la misma base de Supabase, cada uno con su agente local: el core cuyo agente no conoce un lote lo deja intacto mientras otro core lo haya consultado en los últimos 60 segundos. Pasado ese plazo sin consultas lo marca como perdido. Mantén sincronizado el reloj de cada equipo, porque el plazo se mide con la hora local.
 
 En la carpeta, selecciona el PDF y activa **Analizar con Hestia al subir** para guardar y analizar en una sola operación. Si solo lo guardas, se abre el visor. Para analizar un PDF ya guardado, pulsa **Hestia IA** en la lista o abre la versión y usa **Analizar PDF**. Solo un editor puede iniciar el análisis. Cada envío explícito y cada pregunta pueden consumir API. Se admite un PDF por versión, con varias hojas y hasta 100 MiB por defecto. Si falla la solicitud, el PDF guardado se conserva. Revisa el estado en Hestia antes de intentar de nuevo. El proceso informa el avance cada tres segundos. Selecciona la hoja y pregunta, por ejemplo, «¿Dónde aparece BV-DN25-01?».
 
@@ -275,7 +287,7 @@ Las otras acciones son `APPROVE` y `REJECT`. Para exportar usa el identificador 
 {"page":1,"confirmations":[{"evidenceId":"ID_DE_APARICION","assetId":"VAL-001","confirmSymbolAndIdentity":true}]}
 ```
 
-El chat conserva `POST /api/chat`. Se puede indicar `versionId`, `page` y `focusTag`. Al omitir la versión se consulta la revisión más reciente. La página predeterminada es 1.
+El chat conserva `POST /api/chat`. Se puede indicar `versionId`, `page`, `focusTag` y `history`. Al omitir la versión se consulta la revisión más reciente. La página predeterminada es 1. Para continuar en la misma hoja, `history` admite hasta seis pares de mensajes con `role` (`user` seguido de `assistant`) y `text`. Spring descarta los pares más antiguos si el historial supera 6000 caracteres.
 
 ```json
 {"planId":"ID_DEL_PLANO","page":1,"message":"¿Qué válvulas faltan en el dibujo?"}
@@ -301,7 +313,11 @@ En Supabase aplica antes la migración `supabase/migrations/20261220000100_versi
 
 ### Envío de planos por WhatsApp Business
 
-Desde el caso de uso de WhatsApp en Meta for Developers, obtén el Phone Number ID y el token de acceso. Registra y verifica el teléfono destinatario para las pruebas. En la misma terminal en la que iniciarás el backend, configura:
+Desde el caso de uso de WhatsApp en Meta for Developers, obtén el Phone Number ID y el token de acceso. Registra y verifica el teléfono destinatario para las pruebas.
+
+Con `.\iniciar.cmd` basta con guardar `WHATSAPP_PHONE_NUMBER_ID` y `WHATSAPP_ACCESS_TOKEN` en `back/.env.local`. El lanzador los pasa al core junto con `WHATSAPP_API_VERSION`, `WHATSAPP_TEMPLATE_NAME` y `WHATSAPP_TEMPLATE_LANGUAGE` si están definidos, y al terminar el inicio indica si WhatsApp Business quedó configurado. El core lee esos valores al iniciar, así que un cambio en el archivo requiere reiniciar.
+
+Si inicias solo el backend, configura en la misma terminal:
 
 ```powershell
 $env:WHATSAPP_PHONE_NUMBER_ID = "ID_DEL_NUMERO_EMISOR"
