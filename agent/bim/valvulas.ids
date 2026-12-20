@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:schemaLocation="http://standards.buildingsmart.org/IDS https://standards.buildingsmart.org/IDS/1.0/ids.xsd">
+  <info>
+    <title>PL260 — entrega piloto de válvulas vinculadas al P&amp;ID</title>
+    <version>0.1</version>
+    <description>Aplicar solo al subconjunto IFC de válvulas que el proyecto acordó vincular.</description>
+  </info>
+  <specifications>
+    <specification name="Trazabilidad documental de las válvulas" ifcVersion="IFC4X3_ADD2" identifier="PL260-VAL-01">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCVALVE</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property dataType="IFCIDENTIFIER" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>SourceDrawing</simpleValue></baseName>
+        </property>
+        <property dataType="IFCIDENTIFIER" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>SourceRevision</simpleValue></baseName>
+        </property>
+        <property dataType="IFCIDENTIFIER" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>SourceSheet</simpleValue></baseName>
+        </property>
+        <property dataType="IFCIDENTIFIER" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>SourceTag</simpleValue></baseName>
+        </property>
+        <property dataType="IFCIDENTIFIER" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>ServiceCode</simpleValue></baseName>
+        </property>
+        <property dataType="IFCLABEL" cardinality="required">
+          <propertySet><simpleValue>PL260_PID</simpleValue></propertySet>
+          <baseName><simpleValue>OperationCode</simpleValue></baseName>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>

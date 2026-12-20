@@ -1,0 +1,23 @@
+.tools/
+*.log
+front/node_modules/
+front/dist/
+front/.angular/
+back/target/
+back/data/
+.env
+.env.*
+!.env.example
+
+data/
+**/.idea/
+Informacion/*.png
+
+# Planos, entornos de Python y referencias visuales no se publican.
+*.pdf
+!Informacion/arquitectura_planos.pdf
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+referencias/

@@ -1,0 +1,1091 @@
+@if (user(); as profile) {
+  <div class="app">
+    <aside class="rail" aria-label="Navegación principal">
+      <a class="rail-logo" routerLink="/projects" aria-label="PlanoManager, ir al inicio" data-tip="PlanoManager"><app-icon name="drafting-compass" [size]="22" /></a>
+      <span class="rail-space"></span>
+      <a class="rail-btn" routerLink="/projects" [class.active]="screen() === 'project' && !project()" aria-label="Proyectos" data-tip="Proyectos"><app-icon name="house" /></a>
+      <div class="rail-pop">
+        <button type="button" class="rail-btn" [class.active]="screen() === 'project' && !!project()" aria-label="Árbol de proyectos" data-tip="Árbol de proyectos" aria-haspopup="menu" [attr.aria-expanded]="railMenu() === 'projects'" (click)="toggleRailMenu($event, 'projects')"><app-icon name="folder-tree" /></button>
+        @if (railMenu() === 'projects') {
+          <div class="menu rail-menu" role="menu" (click)="$event.stopPropagation()">
+            <p class="menu-title">Proyectos y carpetas</p>
+            @for (root of roots(); track root.id) {
+              <button type="button" role="menuitem" [class.current]="project()?.id === root.id" [disabled]="busy()" (click)="openFromRail(root)"><app-icon name="building-2" [size]="18" /><span>{{ root.name }}</span></button>
+              @for (child of children(root.id); track child.id) {
+                <button type="button" role="menuitem" class="nested" [class.current]="project()?.id === child.id" [disabled]="busy()" (click)="openFromRail(child)"><app-icon name="folder" [size]="18" /><span>{{ child.name }}</span></button>
+              }
+            }
+            @for (child of standaloneSubprojects(); track child.id) {
+              <button type="button" role="menuitem" [class.current]="project()?.id === child.id" [disabled]="busy()" (click)="openFromRail(child)"><app-icon name="folder" [size]="18" /><span>{{ child.name }}</span></button>
+            }
+            @if (!projects().length) { <p class="hint">No tienes proyectos asignados.</p> }
+          </div>
+        }
+      </div>
+      <div class="rail-pop">
+        <button type="button" class="rail-btn" aria-label="Favoritos" data-tip="Favoritos" aria-haspopup="menu" [attr.aria-expanded]="railMenu() === 'favorites'" (click)="toggleRailMenu($event, 'favorites')"><app-icon name="star" /></button>
+        @if (railMenu() === 'favorites') {
+          <div class="menu rail-menu" role="menu" (click)="$event.stopPropagation()">
+            <p class="menu-title">Planos favoritos</p>
+            @for (favorite of favorites(); track favorite.id) {
+              <button type="button" role="menuitem" [disabled]="busy()" (click)="closeMenus(); openFavorite(favorite)"><app-icon name="file-text" [size]="18" /><span>{{ favorite.name }}</span></button>
+            } @empty { <p class="hint">Marca un plano con la estrella para tenerlo siempre a mano.</p> }
+          </div>
+        }
+      </div>
+      @if (profile.administrator) {
+        <button type="button" class="rail-btn" [class.active]="screen() === 'users'" [disabled]="busy()" aria-label="Usuarios" data-tip="Usuarios" (click)="manageUsers()"><app-icon name="users" /></button>
+      }
+      <span class="rail-space long"></span>
+      <button type="button" class="rail-btn ai" [class.active]="chatOpen() && !viewerOpen()" aria-label="Hestia IA" data-tip="Hestia IA" [attr.aria-pressed]="chatOpen()" (click)="toggleChat()"><app-icon name="sparkles" /></button>
+    </aside>
+
+    <main class="main">
+      <header class="header">
+        <h1>{{ screen() === 'users' ? 'Usuarios' : 'Proyectos' }}</h1>
+        <div class="user-pill"><span class="avatar" aria-hidden="true">{{ profile.username.charAt(0) }}</span><span class="user-name">{{ profile.username }}<small>{{ profile.administrator ? 'Administrador' : 'Miembro' }}</small></span></div>
+        <button type="button" class="icon-btn" aria-label="Cerrar sesión" title="Cerrar sesión" [disabled]="busy()" (click)="logout()"><app-icon name="log-out" /></button>
+      </header>
+
+      @if (screen() === 'users') {
+        <section class="tabbed">
+          <div class="tabs" role="tablist" aria-label="Administración de usuarios">
+            <button type="button" class="tab" role="tab" [class.active]="usersTab() === 'accounts'" [attr.aria-selected]="usersTab() === 'accounts'" (click)="usersTab.set('accounts')"><span class="tab-icon"><app-icon name="users" /></span><span class="tab-label">Cuentas</span><span class="count">{{ userPage().totalElements }}</span></button>
+            <button type="button" class="tab" role="tab" [class.active]="usersTab() === 'create'" [attr.aria-selected]="usersTab() === 'create'" (click)="usersTab.set('create')"><span class="tab-icon"><app-icon name="user-plus" /></span><span class="tab-label">Crear usuario</span></button>
+          </div>
+          <div class="panel" role="tabpanel">
+            @if (usersTab() === 'accounts') {
+              <div class="toolbar">
+                <label class="search"><app-icon name="search" [size]="18" /><input type="search" maxlength="254" aria-label="Buscar usuario" placeholder="Buscar por usuario o correo" [ngModel]="userSearch()" (ngModelChange)="changeUserSearch($event)" [disabled]="busy()"></label>
+                <label class="select-pill"><app-icon name="shield" [size]="18" /><select aria-label="Rol global" [ngModel]="userRoleFilter()" (ngModelChange)="changeUserRole($event)" [disabled]="busy()"><option value="all">Todos los roles</option><option value="admin">Administradores</option><option value="member">Usuarios</option></select></label>
+                <label class="select-pill"><app-icon name="circle-check" [size]="18" /><select aria-label="Estado" [ngModel]="userStatusFilter()" (ngModelChange)="changeUserStatus($event)" [disabled]="busy()"><option value="all">Todos los estados</option><option value="active">Activos</option><option value="inactive">Inactivos</option></select></label>
+                @if (userSearch() || userRoleFilter() !== 'all' || userStatusFilter() !== 'all') {
+                  <button type="button" class="btn secondary small" [disabled]="busy()" (click)="clearUserFilters()">Limpiar filtros</button>
+                }
+                <span class="grow"></span>
+                <span class="hint" role="status" aria-live="polite">
+                  @if (userListLoading()) { Buscando usuarios… }
+                  @else { {{ userPage().totalElements }} {{ userPage().totalElements === 1 ? 'usuario encontrado' : 'usuarios encontrados' }} }
+                </span>
+              </div>
+              <div class="rows">
+                @if (users().length) { <div class="row-head cols-user" aria-hidden="true"><span>Usuario</span><span>Rol</span><span>Estado</span><span></span></div> }
+                @for (account of users(); track account.id) {
+                  <div class="row cols-user">
+                    <div class="row-main"><span class="tile-icon tile-user" aria-hidden="true">{{ account.username.charAt(0) }}</span><span class="row-text"><strong>{{ account.username }}</strong><small>{{ account.email }} · {{ account.phone || 'Sin teléfono registrado' }}</small></span></div>
+                    <span class="cell">{{ account.role ? roleLabel(account.role) : 'Sin rol asignado' }}</span>
+                    <span class="cell"><span class="chip" [class.ok]="account.active">{{ account.active ? 'Activo' : 'Inactivo' }}</span></span>
+                    <div class="row-actions">
+                      @if (!account.administrator) {
+                        <button type="button" class="btn secondary small" [disabled]="busy() || userListLoading()" (click)="toggleUser(account)">{{ account.active ? 'Desactivar' : 'Activar' }}</button>
+                      }
+                      <button type="button" class="icon-btn small" [attr.aria-label]="'Editar ' + account.username" title="Editar" [disabled]="busy() || userListLoading()" (click)="startEditUser(account)"><app-icon name="square-pen" [size]="18" /></button>
+                      @if (!account.administrator) {
+                        <button type="button" class="icon-btn small danger" [attr.aria-label]="'Eliminar ' + account.username" title="Eliminar" [disabled]="busy() || userListLoading()" (click)="deleteUser(account)"><app-icon name="trash-2" [size]="18" /></button>
+                      }
+                    </div>
+                    @if (editingUser()?.id === account.id) {
+                      <form #editForm="ngForm" class="row-extra well form" (ngSubmit)="editForm.valid && saveUser()">
+                        <p class="well-title"><app-icon name="square-pen" [size]="18" /> Editar {{ account.username }}</p>
+                        <div class="form-row">
+                          <label class="field">Usuario<input name="editUsername" [(ngModel)]="editUsername" required pattern="[a-zA-Z0-9._-]{3,40}" minlength="3" maxlength="40"></label>
+                          <label class="field">Correo electrónico<input name="editEmail" [(ngModel)]="editEmail" type="email" email required maxlength="254"></label>
+                        </div>
+                        <div class="form-row">
+                          <label class="field">Número de teléfono (WhatsApp)<input name="editPhone" [(ngModel)]="editPhone" type="tel" pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+56912345678" autocomplete="tel"></label>
+                          <label class="field">Nueva contraseña (opcional)<input name="editPassword" [(ngModel)]="editPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password"></label>
+                        </div>
+                        @if (account.id === profile.id) { <p class="hint">Si cambias tus credenciales, deberás iniciar sesión de nuevo.</p> }
+                        <div class="actions">
+                          <button class="btn small" [disabled]="busy() || !editForm.valid">Guardar cambios</button>
+                          <button type="button" class="btn secondary small" [disabled]="busy()" (click)="cancelEditUser()">Cancelar</button>
+                        </div>
+                      </form>
+                    }
+                  </div>
+                } @empty {
+                  @if (!userListLoading()) {
+                    <div class="empty"><span class="empty-icon"><app-icon name="users" [size]="26" /></span><strong>Sin cuentas que coincidan</strong><p>Prueba con otro nombre o correo, o limpia los filtros para ver todas las cuentas.</p></div>
+                  }
+                }
+              </div>
+              <div class="pagination">
+                <label>Por página<select [ngModel]="userPageSize()" (ngModelChange)="changeUserPageSize($event)" [disabled]="busy()"><option [ngValue]="25">25</option><option [ngValue]="50">50</option><option [ngValue]="100">100</option></select></label>
+                <div class="pagination-nav">
+                  <button type="button" class="icon-btn small" aria-label="Página anterior" title="Página anterior" [disabled]="busy() || userListLoading() || userPage().page === 0" (click)="refreshUsers(userPage().page - 1)"><app-icon name="chevron-left" [size]="18" /></button>
+                  <span>Página {{ userPage().totalPages ? userPage().page + 1 : 0 }} de {{ userPage().totalPages }}</span>
+                  <button type="button" class="icon-btn small" aria-label="Página siguiente" title="Página siguiente" [disabled]="busy() || userListLoading() || userPage().page + 1 >= userPage().totalPages" (click)="refreshUsers(userPage().page + 1)"><app-icon name="chevron-right" [size]="18" /></button>
+                </div>
+              </div>
+            } @else {
+              <form #newUserForm="ngForm" class="card form" (ngSubmit)="newUserForm.valid && createUser()">
+                <div class="card-head"><app-icon name="user-plus" /><h3>Nueva cuenta</h3></div>
+                <p class="hint">Crea la cuenta aquí y asigna su rol en cada proyecto desde «Acceso y miembros».</p>
+                <div class="form-row">
+                  <label class="field">Usuario<input name="newUsername" [(ngModel)]="newUsername" required minlength="3" maxlength="40" pattern="[a-zA-Z0-9._-]{3,40}" autocomplete="off"><span class="hint">Entre 3 y 40 caracteres. Usa letras, números, puntos, guiones o guiones bajos.</span></label>
+                  <label class="field">Correo electrónico<input name="newEmail" [(ngModel)]="newEmail" type="email" email required maxlength="254" autocomplete="off"></label>
+                </div>
+                <div class="form-row">
+                  <label class="field">Número de teléfono (WhatsApp)<input name="newPhone" [(ngModel)]="newPhone" type="tel" required pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+56912345678" autocomplete="tel"><span class="hint">Incluye el código de país, por ejemplo +56 para Chile. Es obligatorio para crear la cuenta.</span></label>
+                  <label class="field">Contraseña temporal<input name="newPassword" [(ngModel)]="newPassword" required minlength="8" maxlength="64" type="password" autocomplete="new-password"><span class="hint">La contraseña debe tener entre 8 y 64 caracteres.</span></label>
+                </div>
+                <div class="form-row">
+                  <label class="field">Rol del usuario<select name="newUserRole" [(ngModel)]="newUserRole">
+                    <option value="ADMIN">Administrador</option>
+                    @for (role of roles; track role.value) { <option [ngValue]="role.value">{{ role.label }}</option> }
+                  </select></label>
+                </div>
+                <div class="actions"><button class="btn" [disabled]="busy() || !newUserForm.valid"><app-icon name="user-plus" [size]="18" /> Crear cuenta</button></div>
+              </form>
+            }
+          </div>
+        </section>
+      } @else if (project(); as current) {
+        <nav class="crumbs" aria-label="Ubicación">
+          <a routerLink="/projects"><app-icon name="house" [size]="16" /> Proyectos</a>
+          @if (parentProject(); as parent) { <app-icon name="chevron-right" [size]="14" /><a [routerLink]="['/projects', parent.id]">{{ parent.name }}</a> }
+          <app-icon name="chevron-right" [size]="14" />
+          @if (selected(); as plan) {
+            <a [routerLink]="['/projects', current.id]">{{ current.name }}</a><app-icon name="chevron-right" [size]="14" /><span class="here" aria-current="page">{{ plan.name }}</span>
+          } @else { <span class="here" aria-current="page">{{ current.name }}</span> }
+        </nav>
+
+        @if (selected(); as plan) {
+          <section class="hero">
+            <span class="hero-tile" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>
+            <div class="hero-body">
+              <h2>{{ plan.name }}</h2>
+              @if (plan.description) { <p class="hero-text">{{ plan.description }}</p> }
+              <dl class="meta">
+                <div class="meta-item"><dt><app-icon name="folder" [size]="16" /> Carpeta</dt><dd>{{ current.name }}</dd></div>
+                <div class="meta-item"><dt><app-icon name="layers" [size]="16" /> Versiones</dt><dd>{{ plan.revisionCount }} de 5</dd></div>
+                <div class="meta-item"><dt><app-icon name="sparkles" [size]="16" /> Análisis de Hestia</dt><dd>{{ analysisLabel() }}</dd></div>
+                <div class="meta-item"><dt><app-icon name="message-square-text" [size]="16" /> Comentarios</dt><dd>{{ comments().length }}</dd></div>
+              </dl>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="icon-btn star" [attr.aria-pressed]="isFavorite()" [attr.aria-label]="isFavorite() ? 'Quitar de favoritos' : 'Guardar en favoritos'" [title]="isFavorite() ? 'Quitar de favoritos' : 'Guardar en favoritos'" [disabled]="busy()" (click)="toggleFavorite()"><app-icon name="star" /></button>
+              <button type="button" class="icon-btn" aria-label="Compartir plano" title="Compartir" [disabled]="busy()" (click)="openShare(plan)"><app-icon name="share-2" /></button>
+              @if (current.canManage) {
+                <button type="button" class="icon-btn danger" aria-label="Eliminar plano" title="Eliminar" [disabled]="busy()" (click)="confirmDeletePlan(plan)"><app-icon name="trash-2" /></button>
+              }
+              <button type="button" class="btn" [disabled]="busy() || !pdfRevisions().length" (click)="selectPlan(plan)"><app-icon name="scan-search" [size]="18" /> Abrir visor</button>
+            </div>
+          </section>
+
+          <section class="tabbed">
+            <div class="tabs" role="tablist" aria-label="Secciones del plano">
+              <button type="button" class="tab" role="tab" [class.active]="planTab() === 'summary'" [attr.aria-selected]="planTab() === 'summary'" (click)="planTab.set('summary')"><span class="tab-icon"><app-icon name="layout-list" /></span><span class="tab-label">Resumen</span></button>
+              <button type="button" class="tab" role="tab" [class.active]="planTab() === 'versions'" [attr.aria-selected]="planTab() === 'versions'" (click)="planTab.set('versions')"><span class="tab-icon"><app-icon name="history" /></span><span class="tab-label">Versiones</span><span class="count">{{ revisions().length }}</span></button>
+            </div>
+            <div class="panel" role="tabpanel">
+              @if (planTab() === 'versions') {
+                <div class="list cards">
+                  @if (review(); as proposal) {
+                    <article class="entry">
+                      <span class="entry-bar ai"></span>
+                      <div class="entry-body"><strong>Versión propuesta · {{ proposal.message }}</strong>
+                        <span class="entry-meta">{{ proposal.actor }}<i aria-hidden="true"></i>{{ proposal.createdAt | date:'dd/MM/yyyy HH:mm' }}<i aria-hidden="true"></i>{{ proposal.filename }}</span></div>
+                      <div class="entry-side"><span class="chip ai">{{ reviewRunning() ? 'Hestia leyendo' : 'Por confirmar' }}</span><button type="button" class="btn secondary small" [disabled]="busy()" (click)="showReview()">Revisar</button></div>
+                    </article>
+                  }
+                  @for (revision of revisions(); track revision.id) {
+                    <article class="entry">
+                      <span class="entry-bar" [class.live]="revision.id === viewedVersionId()"></span>
+                      <div class="entry-body"><strong>Versión {{ revision.number }} · {{ revision.message || revision.filename }}</strong>
+                        <span class="entry-meta">{{ revision.author }}<i aria-hidden="true"></i>{{ revision.createdAt | date:'dd/MM/yyyy HH:mm' }}<i aria-hidden="true"></i>{{ revision.filename }}</span></div>
+                      <div class="entry-side">
+                        @if (isPdf(revision)) { <button type="button" class="btn secondary small" [disabled]="busy()" (click)="viewVersion(plan, revision)"><app-icon name="eye" [size]="16" /> Ver</button> }
+                        <button type="button" class="icon-btn small" [attr.aria-label]="'Descargar la versión ' + revision.number" title="Descargar" [disabled]="busy()" (click)="download(plan, revision)"><app-icon name="download" [size]="18" /></button>
+                      </div>
+                    </article>
+                  } @empty {
+                    <div class="empty"><span class="empty-icon"><app-icon name="layers" [size]="26" /></span><strong>Este plano aún no tiene versiones</strong><p>Sube el primer PDF desde «Resumen» para verlo, comentarlo y analizarlo con Hestia.</p></div>
+                  }
+                </div>
+                @if (pdfRevisions().length > 1) {
+                  <form class="card form compare" (ngSubmit)="compare(plan)">
+                    <div class="card-head"><app-icon name="git-compare" /><h3>Comparar versiones</h3></div>
+                    <div class="form-row">
+                      <label class="field">Versión A<select name="left" [(ngModel)]="compareLeft"><option value="">Seleccionar</option>@for (revision of pdfRevisions(); track revision.id) { <option [value]="revision.id">v{{ revision.number }} · {{ revision.filename }}</option> }</select></label>
+                      <label class="field">Versión B<select name="right" [(ngModel)]="compareRight"><option value="">Seleccionar</option>@for (revision of pdfRevisions(); track revision.id) { <option [value]="revision.id">v{{ revision.number }} · {{ revision.filename }}</option> }</select></label>
+                    </div>
+                    <div class="actions"><button class="btn small" [disabled]="busy() || !compareLeft || !compareRight || compareLeft === compareRight"><app-icon name="git-compare" [size]="16" /> Comparar PDF</button></div>
+                  </form>
+                }
+              } @else {
+                <div class="split">
+                  <div class="stack">
+                    @if (current.canEditDocuments) {
+                      <form class="card form" (ngSubmit)="updatePlan()">
+                        <div class="card-head"><app-icon name="file-text" /><h3>Detalles</h3></div>
+                        <label class="field">Nombre<input name="planName" [(ngModel)]="planName" maxlength="100" required></label>
+                        <label class="field">Descripción<textarea name="planDescription" [(ngModel)]="planDescription" maxlength="500"></textarea></label>
+                        <div class="actions"><button class="btn small" [disabled]="busy() || !planName.trim()">Guardar cambios</button></div>
+                      </form>
+                      @if (review(); as proposal) {
+                        <section class="card ai-card form" id="new-version" aria-labelledby="review-title">
+                          <div class="card-head"><app-icon name="git-compare" /><h3 id="review-title">Versión en revisión</h3>
+                            @if (reviewRunning()) { <span class="chip ai">Hestia leyendo</span> }
+                            @else if (reviewStatus(); as status) { <span class="chip" [class.ai]="status.tone === 'ai'" [class.warn]="status.tone === 'warn'" [class.ok]="status.tone === 'ok'">{{ status.label }}</span> }
+                            @else { <span class="chip warn">Sin comparación</span> }
+                          </div>
+                          <div class="proposal">
+                            <span class="tile-icon tile-pdf" aria-hidden="true">PDF</span>
+                            <span class="row-text"><strong>{{ proposal.filename }}</strong><small>{{ proposal.message }}</small></span>
+                          </div>
+                          @if (reviewRunning()) {
+                            <div class="bar busy" role="progressbar" aria-label="Avance de la lectura del PDF" [attr.aria-valuenow]="proposal.progress?.progress ?? 0" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="proposal.progress?.progress || 6"></i></div>
+                            <p class="hint" role="status">Hestia lee el PDF y lo compara con la versión {{ reviewBase()?.number ?? 'vigente' }}. La versión todavía no existe: se crea cuando la confirmes.</p>
+                            @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }}</p> }
+                            <div class="actions"><button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button></div>
+                          } @else {
+                            @if (proposal.comparison; as comparison) {
+                              <div class="totals" aria-label="Resumen de cambios">
+                                @if (reviewRevisions()) { <span class="chip">{{ reviewRevisions() }}</span> }
+                                @if (comparison.totals.added) { <span class="chip ok">{{ comparison.totals.added }} {{ comparison.totals.added === 1 ? 'nuevo' : 'nuevos' }}</span> }
+                                @if (comparison.totals.removed) { <span class="chip bad">{{ comparison.totals.removed }} {{ comparison.totals.removed === 1 ? 'eliminado' : 'eliminados' }}</span> }
+                                @if (comparison.totals.modified) { <span class="chip">{{ comparison.totals.modified }} {{ comparison.totals.modified === 1 ? 'modificado' : 'modificados' }}</span> }
+                                @if (comparison.totals.uncertain) { <span class="chip warn">{{ comparison.totals.uncertain }} por verificar</span> }
+                              </div>
+                              @for (check of comparison.checks; track check.code + check.page) {
+                                <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ check.text }}</span></p>
+                              }
+                              @if (reviewGroups().length) {
+                                <div class="delta-groups">
+                                  @for (group of reviewGroups(); track group.title) {
+                                    <div class="delta-group">
+                                      <h4>{{ group.title }}</h4>
+                                      @for (change of group.items; track $index) {
+                                        <div class="delta" [class.doubt]="change.origin === 'reading'">
+                                          <span class="delta-kind" [class.added]="change.kind === 'added'" [class.removed]="change.kind === 'removed'" [title]="changeKinds[change.kind].label"><app-icon [name]="changeKinds[change.kind].icon" [size]="16" /></span>
+                                          <p><span class="sr-only">{{ changeKinds[change.kind].label }}: </span>{{ change.text }}</p>
+                                          @if (change.origin === 'reading') { <span class="chip warn">Por verificar</span> }
+                                        </div>
+                                      }
+                                    </div>
+                                  }
+                                </div>
+                                @if (comparison.changes.length > 8) {
+                                  <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllChanges()" (click)="showAllChanges.set(!showAllChanges())">{{ showAllChanges() ? 'Ver menos' : 'Ver los ' + comparison.changes.length + ' cambios' }}</button>
+                                }
+                              } @else if (comparison.status !== 'identical') {
+                                <p class="hint">Hestia no encontró cambios en la viñeta, las tablas, las etiquetas del dibujo ni las discrepancias.</p>
+                              }
+                            } @else {
+                              <p class="alert-line"><app-icon name="triangle-alert" [size]="18" /><span>{{ proposal.warning || 'Hestia no pudo leer el PDF.' }} Puedes crear la versión sin comparación o descartarla.</span></p>
+                            }
+                            <label class="field">Observación para la nueva versión
+                              <textarea name="reviewObservation" rows="8" maxlength="1900" [ngModel]="reviewObservation()" (ngModelChange)="reviewObservation.set($event)" placeholder="Escribe una observación sobre los cambios (opcional)"></textarea>
+                              <span class="hint">@if (proposal.comparison) { Hestia la redactó con la comparación. Edítala si hace falta: queda como comentario de la versión. {{ proposal.comparison.scope }} } @else { Queda como comentario de la versión. }</span>
+                            </label>
+                            <div class="actions">
+                              <button type="button" class="btn small" [disabled]="busy()" (click)="confirmReview()"><app-icon name="check" [size]="16" /> {{ reviewBase() ? 'Confirmar y crear versión ' + (reviewBase()!.number + 1) : 'Confirmar y crear versión' }}</button>
+                              <button type="button" class="btn secondary small" [disabled]="busy()" (click)="discardReview()">Descartar</button>
+                            </div>
+                          }
+                        </section>
+                      } @else {
+                        <form class="card form" id="new-version" (ngSubmit)="upload(fileInput)">
+                          <div class="card-head"><app-icon name="file-up" /><h3>Nueva versión</h3><span class="chip">{{ plan.revisionCount }} de 5</span></div>
+                          @if (plan.revisionCount >= 5) { <p class="hint">Este plano ya tiene el máximo de 5 versiones.</p> }
+                          <label class="dropzone" [class.filled]="!!file">
+                            <span class="dropzone-icon"><app-icon name="cloud-upload" /></span>
+                            <strong>{{ file?.name || 'Seleccionar PDF' }}</strong>
+                            <span class="hint">Archivo PDF de hasta 10 GB</span>
+                            <input #fileInput type="file" accept=".pdf,application/pdf" aria-label="Archivo PDF de la nueva versión" [disabled]="plan.revisionCount >= 5" (change)="chooseFile($event)">
+                          </label>
+                          <label class="field">Descripción del cambio<input name="revisionMessage" [(ngModel)]="revisionMessage" maxlength="250" required [disabled]="plan.revisionCount >= 5"></label>
+                          <label class="check"><input type="checkbox" name="reviewRevision" [(ngModel)]="reviewRevision" [disabled]="busy() || plan.revisionCount >= 5 || !baseAnalyzed()">
+                            <span>Revisar los cambios con Hestia antes de confirmar
+                              <small>@if (baseAnalyzed() === false) { Analiza primero la versión vigente para que Hestia pueda compararla. } @else { Hestia lee el PDF, lo compara con la versión vigente y redacta una observación. La versión se crea cuando la confirmas. Consume API. }</small></span>
+                          </label>
+                          @if (!reviewRevision) {
+                            <label class="check"><input type="checkbox" name="analyzeRevision" [(ngModel)]="analyzeRevision" [disabled]="busy() || plan.revisionCount >= 5">
+                              <span>Analizar esta versión con Hestia<small>Envía el PDF al agente y consume API.</small></span>
+                            </label>
+                          }
+                          @if (reviewError()) { <p class="error-text" role="alert">{{ reviewError() }} <button type="button" class="link" (click)="reloadReview()">Reintentar</button></p> }
+                          <div class="actions"><button class="btn small" [disabled]="busy() || plan.revisionCount >= 5 || !file || !revisionMessage.trim()">{{ reviewRevision ? 'Enviar a revisión' : analyzeRevision ? 'Guardar y analizar' : 'Guardar versión' }}</button></div>
+                        </form>
+                      }
+                    } @else {
+                      <div class="card">
+                        <div class="card-head"><app-icon name="file-text" /><h3>Detalles</h3></div>
+                        <p>{{ plan.description || 'Plano de construcción' }}</p>
+                        <p class="hint">Tu rol permite ver, comentar y consultar este plano. Un editor de la carpeta puede cambiar sus datos y subir versiones.</p>
+                      </div>
+                    }
+                  </div>
+                  <div class="card">
+                    <div class="card-head"><app-icon name="message-square-text" /><h3>Comentarios</h3><span class="count">{{ comments().length }}</span></div>
+                    <div class="list">
+                      @for (comment of comments(); track comment.id) {
+                        @let note = commentParts(comment.message);
+                        <article class="entry" [class.top]="!!note.hestia">
+                          <span class="entry-bar" [class.live]="!!comment.revisionId && !note.hestia" [class.ai]="!!note.hestia"></span>
+                          <div class="entry-body"><strong>{{ comment.author }}</strong>
+                            @if (note.hestia) { <span class="chip ai"><app-icon name="sparkles" [size]="14" /> Observación de Hestia</span> }
+                            <p>{{ note.text }}</p>
+                            <span class="entry-meta">{{ comment.createdAt | date:'dd/MM/yyyy HH:mm' }}@if (note.hestia) { <i aria-hidden="true"></i>{{ note.hestia }} }</span></div>
+                          <div class="entry-side"><span class="chip">{{ versionLabel(comment.revisionId) }}</span></div>
+                        </article>
+                      } @empty { <p class="hint">Sin comentarios. Deja el primero para registrar una observación sobre el plano o una de sus versiones.</p> }
+                    </div>
+                    <form class="well compose-note" (ngSubmit)="addComment()">
+                      <p class="well-title"><app-icon name="square-pen" [size]="18" /> Nuevo comentario</p>
+                      <label class="field">Referencia<select name="commentRevision" [(ngModel)]="commentRevision"><option value="">Plano general</option>
+                        @for (revision of revisions(); track revision.id) { <option [value]="revision.id">Versión {{ revision.number }}</option> }
+                      </select></label>
+                      <textarea name="commentText" [(ngModel)]="commentText" maxlength="2000" required aria-label="Comentario" placeholder="Escribe una observación sobre el plano…"></textarea>
+                      <div class="actions"><button class="btn small" [disabled]="busy() || !commentText.trim()">Publicar comentario</button></div>
+                    </form>
+                  </div>
+                </div>
+              }
+            </div>
+          </section>
+        } @else {
+          <section class="hero">
+            <span class="hero-tile" [class.tile-project]="!current.parentId" [class.tile-folder]="!!current.parentId" aria-hidden="true"><app-icon [name]="current.parentId ? 'folder-open' : 'building-2'" [size]="42" /></span>
+            <div class="hero-body">
+              <h2>{{ current.name }}</h2>
+              @if (current.description) { <p class="hero-text">{{ current.description }}</p> }
+              <dl class="meta">
+                <div class="meta-item"><dt><app-icon name="layers" [size]="16" /> Tipo</dt><dd>{{ current.parentId ? 'Carpeta' : 'Proyecto' }}</dd></div>
+                <div class="meta-item"><dt><app-icon name="shield-check" [size]="16" /> Tu acceso</dt><dd>{{ roleLabel(current.role) }}</dd></div>
+                <div class="meta-item"><dt><app-icon [name]="current.parentId ? 'files' : 'folder'" [size]="16" /> {{ current.parentId ? 'Archivos' : 'Carpetas' }}</dt><dd>{{ current.parentId ? plans().length : children(current.id).length }}</dd></div>
+                @if (current.canManage) { <div class="meta-item"><dt><app-icon name="users" [size]="16" /> Miembros directos</dt><dd>{{ members().length }}</dd></div> }
+              </dl>
+            </div>
+            <div class="hero-actions">
+              @if (current.parentId && current.canManage) {
+                <button type="button" class="icon-btn" aria-label="Editar carpeta" title="Editar carpeta" [disabled]="busy()" (click)="editFolder(current)"><app-icon name="square-pen" /></button>
+              }
+              @if (canDeleteProject(current)) {
+                <button type="button" class="icon-btn danger" [attr.aria-label]="current.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" [title]="current.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" [disabled]="busy()" (click)="confirmDeleteProject(current)"><app-icon name="trash-2" /></button>
+              }
+            </div>
+          </section>
+
+          <section class="tabbed">
+            <div class="tabs" role="tablist" aria-label="Contenido">
+              <button type="button" class="tab" role="tab" [class.active]="projectTab() === 'content' || !current.canManage" [attr.aria-selected]="projectTab() === 'content' || !current.canManage" (click)="projectTab.set('content')"><span class="tab-icon"><app-icon [name]="current.parentId ? 'files' : 'folder'" /></span><span class="tab-label">{{ current.parentId ? 'Archivos' : 'Carpetas' }}</span><span class="count">{{ current.parentId ? plans().length : children(current.id).length }}</span></button>
+              @if (current.canManage) {
+                <button type="button" class="tab" role="tab" [class.active]="projectTab() === 'members'" [attr.aria-selected]="projectTab() === 'members'" (click)="projectTab.set('members')"><span class="tab-icon"><app-icon name="users" /></span><span class="tab-label">Acceso y miembros</span><span class="count">{{ members().length }}</span></button>
+              }
+            </div>
+            <div class="panel" role="tabpanel">
+              @if (projectTab() === 'members' && current.canManage) {
+                <div class="split" id="project-members">
+                  <div class="card">
+                    <div class="card-head"><app-icon name="users" /><h3>Miembros con acceso directo</h3></div>
+                    <div class="list">
+                      @for (member of members(); track member.username) {
+                        <div class="entry person"><span class="avatar" aria-hidden="true">{{ member.username.charAt(0) }}</span>
+                          <div class="entry-body"><strong>{{ member.username }}</strong><span class="entry-meta">{{ roleLabel(member.role) }}</span></div>
+                          <div class="entry-side"><button type="button" class="btn secondary small" [disabled]="busy()" (click)="removeMember(member)">Retirar</button></div>
+                        </div>
+                      } @empty { <p class="hint">Sin miembros asignados directamente.</p> }
+                    </div>
+                  </div>
+                  <form class="card form" (ngSubmit)="assignMember()">
+                    <div class="card-head"><app-icon name="user-plus" /><h3>Asignar o actualizar miembro</h3></div>
+                    <label class="field">Usuario existente<input name="memberName" [(ngModel)]="memberName" required autocomplete="off"></label>
+                    <label class="field">Rol<select name="memberRole" [(ngModel)]="memberRole">
+                      @for (role of roles; track role.value) { <option [ngValue]="role.value">{{ role.label }}</option> }
+                    </select></label>
+                    <div class="actions"><button class="btn small" [disabled]="busy() || !memberName.trim()">Asignar o actualizar miembro</button></div>
+                  </form>
+                </div>
+              } @else {
+                <div class="toolbar">
+                  <label class="search"><app-icon name="search" [size]="18" /><input type="search" aria-label="Buscar en esta ubicación" placeholder="Buscar por nombre" [ngModel]="filter()" (ngModelChange)="filter.set($event)"></label>
+                  <span class="grow"></span>
+                  <ng-container [ngTemplateOutlet]="newButton" />
+                </div>
+                @if (!current.parentId) {
+                  <div class="rows">
+                    @if (visibleProjects().length) { <div class="row-head cols-folder" aria-hidden="true"><span>Nombre</span><span>Tipo</span><span>Tu acceso</span><span></span></div> }
+                    @for (child of visibleProjects(); track child.id) {
+                      <ng-container [ngTemplateOutlet]="projectRow" [ngTemplateOutletContext]="{ $implicit: child }" />
+                    } @empty {
+                      <div class="empty"><span class="empty-icon"><app-icon name="folder" [size]="26" /></span>
+                        @if (filter().trim()) { <strong>Sin resultados</strong><p>Ninguna carpeta coincide con «{{ filter().trim() }}».</p> }
+                        @else {
+                          <strong>Todavía no hay carpetas</strong><p>Las carpetas ordenan los planos del proyecto y definen quién puede verlos.</p>
+                          @if (current.canManage) { <button type="button" class="btn secondary small" (click)="openCreation('folder')"><app-icon name="folder-plus" [size]="16" /> Crear carpeta</button> }
+                        }
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <div class="rows">
+                    @if (visiblePlans().length) { <div class="row-head cols-file" aria-hidden="true"><span>Nombre</span><span>Versiones</span><span>Análisis</span><span></span></div> }
+                    @for (plan of visiblePlans(); track plan.id) {
+                      <div class="row cols-file">
+                        <button type="button" class="row-main" [disabled]="busy()" (click)="selectPlan(plan)">
+                          <span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>
+                          <span class="row-text"><strong>{{ plan.name }}</strong><small>{{ plan.description || 'Plano de construcción' }}</small></span>
+                        </button>
+                        <span class="cell">{{ plan.revisionCount ? (plan.revisionCount === 1 ? '1 versión' : plan.revisionCount + ' versiones') : 'Sin versión' }}</span>
+                        <span class="cell free">
+                          @if (plan.fileType === 'PDF' && plan.revisionCount) {
+                            <button type="button" class="chip ai chip-btn" [disabled]="busy()" (click)="openPlanSection(plan, 'hestia-chat')" [attr.aria-label]="'Analizar o consultar ' + plan.name + ' con Hestia'"><app-icon name="sparkles" [size]="15" /> Hestia IA</button>
+                          } @else { <span title="Sin análisis disponible">—</span> }
+                        </span>
+                        <div class="row-actions pop">
+                          <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Opciones de ' + plan.name" [attr.aria-expanded]="fileMenu() === plan.id" aria-haspopup="menu" (click)="toggleFileMenu($event, plan)"><app-icon name="ellipsis-vertical" [size]="18" /></button>
+                          @if (fileMenu() === plan.id) {
+                            <div class="menu menu-right" role="menu" (click)="$event.stopPropagation()">
+                              <button type="button" role="menuitem" [disabled]="!plan.revisionCount" (click)="downloadLatest(plan)"><app-icon name="download" [size]="18" /><span>Descargar archivo</span></button>
+                              <button type="button" role="menuitem" (click)="openShare(plan)"><app-icon name="share-2" [size]="18" /><span>Compartir</span></button>
+                              @if (current.canManage) {
+                                <button type="button" role="menuitem" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="18" /><span>Publicar por WhatsApp</span></button>
+                              }
+                              <button type="button" role="menuitem" (click)="showVersionsMenu(plan)"><app-icon name="layers" [size]="18" /><span>Cambiar de versión</span></button>
+                              <button type="button" role="menuitem" (click)="showVersionsMenu(plan, 'history')"><app-icon name="history" [size]="18" /><span>Historial de cambios</span></button>
+                              <button type="button" role="menuitem" (click)="openPlanSection(plan, 'hestia-chat')"><app-icon name="sparkles" [size]="18" /><span>Preguntar a Hestia IA</span></button>
+                              @if (current.canManage) { <button type="button" role="menuitem" class="danger-item" (click)="confirmDeletePlan(plan)"><app-icon name="trash-2" [size]="18" /><span>Eliminar</span></button> }
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    } @empty {
+                      <div class="empty"><span class="empty-icon"><app-icon name="file-text" [size]="26" /></span>
+                        @if (filter().trim()) { <strong>Sin resultados</strong><p>Ningún archivo coincide con «{{ filter().trim() }}».</p> }
+                        @else {
+                          <strong>Todavía no hay planos en esta carpeta</strong><p>Sube un PDF para verlo en el visor, comentar sus versiones y analizarlo con Hestia.</p>
+                          @if (current.canEditDocuments) { <button type="button" class="btn secondary small" (click)="openCreation('upload')"><app-icon name="upload" [size]="16" /> Subir archivo</button> }
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          </section>
+        }
+      } @else {
+        <section class="tabbed">
+          <div class="tabs" role="tablist" aria-label="Inicio">
+            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'projects'" [attr.aria-selected]="homeTab() === 'projects'" (click)="homeTab.set('projects')"><span class="tab-icon"><app-icon name="building-2" /></span><span class="tab-label">Mis proyectos</span><span class="count">{{ roots().length + standaloneSubprojects().length }}</span></button>
+            <button type="button" class="tab" role="tab" [class.active]="homeTab() === 'favorites'" [attr.aria-selected]="homeTab() === 'favorites'" (click)="homeTab.set('favorites')"><span class="tab-icon"><app-icon name="star" /></span><span class="tab-label">Favoritos</span><span class="count">{{ favorites().length }}</span></button>
+          </div>
+          <div class="panel" role="tabpanel">
+            @if (homeTab() === 'favorites') {
+              <div class="rows">
+                @if (favorites().length) { <div class="row-head cols-fav" aria-hidden="true"><span>Plano</span><span>Versiones</span><span></span></div> }
+                @for (favorite of favorites(); track favorite.id) {
+                  <div class="row cols-fav">
+                    <button type="button" class="row-main" [disabled]="busy()" (click)="openFavorite(favorite)">
+                      <span class="tile-icon" [class.tile-pdf]="favorite.fileType !== 'DWG'" [class.tile-dwg]="favorite.fileType === 'DWG'" aria-hidden="true">{{ favorite.fileType || 'PLN' }}</span>
+                      <span class="row-text"><strong>{{ favorite.name }}</strong><small>{{ favorite.description || 'Plano de construcción' }}</small></span>
+                    </button>
+                    <span class="cell">{{ favorite.revisionCount ? (favorite.revisionCount === 1 ? '1 versión' : favorite.revisionCount + ' versiones') : 'Sin versión' }}</span>
+                    <div class="row-actions"><button type="button" class="icon-btn small" [attr.aria-label]="'Abrir ' + favorite.name" title="Abrir" [disabled]="busy()" (click)="openFavorite(favorite)"><app-icon name="arrow-up-right" [size]="18" /></button></div>
+                  </div>
+                } @empty {
+                  <div class="empty"><span class="empty-icon"><app-icon name="star" [size]="26" /></span><strong>Sin planos guardados</strong><p>Abre un plano y márcalo con la estrella para tenerlo siempre a mano.</p></div>
+                }
+              </div>
+            } @else {
+              <div class="toolbar">
+                <label class="search"><app-icon name="search" [size]="18" /><input type="search" aria-label="Buscar proyectos" placeholder="Buscar por nombre" [ngModel]="filter()" (ngModelChange)="filter.set($event)"></label>
+                <span class="grow"></span>
+                <ng-container [ngTemplateOutlet]="newButton" />
+              </div>
+              <div class="rows">
+                @if (visibleProjects().length) { <div class="row-head cols-folder" aria-hidden="true"><span>Nombre</span><span>Tipo</span><span>Tu acceso</span><span></span></div> }
+                @for (entry of visibleProjects(); track entry.id) {
+                  <ng-container [ngTemplateOutlet]="projectRow" [ngTemplateOutletContext]="{ $implicit: entry }" />
+                } @empty {
+                  <div class="empty"><span class="empty-icon"><app-icon name="building-2" [size]="26" /></span>
+                    @if (filter().trim()) { <strong>Sin resultados</strong><p>Ningún proyecto coincide con «{{ filter().trim() }}».</p> }
+                    @else if (profile.administrator) {
+                      <strong>Aún no hay proyectos</strong><p>Crea el primer proyecto para organizar tus obras, carpetas y planos.</p>
+                      <button type="button" class="btn secondary small" (click)="openCreation('project')"><app-icon name="plus" [size]="16" /> Crear proyecto</button>
+                    } @else { <strong>No tienes proyectos disponibles</strong><p>Pide a un administrador o al responsable de tu obra que te dé acceso.</p> }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </section>
+      }
+    </main>
+  </div>
+
+  <ng-template #newButton>
+    <div class="pop">
+      <button type="button" class="btn" [disabled]="busy() || !canCreate()" [attr.aria-expanded]="newMenu()" aria-haspopup="menu" (click)="toggleNewMenu($event)"><app-icon name="plus" [size]="18" /> Nuevo <app-icon name="chevron-down" [size]="16" /></button>
+      @if (newMenu()) {
+        <div class="menu menu-right" role="menu" (click)="$event.stopPropagation()">
+          <button type="button" role="menuitem" [disabled]="!folderTargets().length" (click)="openCreation('folder')"><app-icon name="folder-plus" [size]="18" /><span>Crear carpeta</span></button>
+          <button type="button" role="menuitem" [disabled]="!profile.administrator" (click)="openCreation('project')"><app-icon name="building-2" [size]="18" /><span>Crear proyecto</span></button>
+          <button type="button" role="menuitem" [disabled]="!uploadTargets().length" (click)="openCreation('upload')"><app-icon name="upload" [size]="18" /><span>Subir archivo</span></button>
+        </div>
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #projectRow let-entry>
+    <div class="row cols-folder">
+      <button type="button" class="row-main" [disabled]="busy()" (click)="selectProject(entry)">
+        <span class="tile-icon" [class.tile-folder]="!!entry.parentId" [class.tile-project]="!entry.parentId" aria-hidden="true"><app-icon [name]="entry.parentId ? 'folder' : 'building-2'" [size]="22" /></span>
+        <span class="row-text"><strong>{{ entry.name }}</strong>@if (entry.description) { <small>{{ entry.description }}</small> }</span>
+      </button>
+      <span class="cell">{{ entry.parentId ? 'Carpeta' : 'Proyecto' }}</span>
+      <span class="cell">{{ roleLabel(entry.role) }}</span>
+      <div class="row-actions">
+        @if (entry.parentId && entry.canManage) {
+          <button type="button" class="icon-btn small" [disabled]="busy()" [attr.aria-label]="'Editar carpeta ' + entry.name" title="Editar carpeta" (click)="editFolder(entry)"><app-icon name="square-pen" [size]="18" /></button>
+        }
+        @if (canDeleteProject(entry)) {
+          <button type="button" class="icon-btn small danger" [disabled]="busy()" [attr.aria-label]="'Eliminar ' + (entry.parentId ? 'carpeta ' : 'proyecto ') + entry.name" [title]="entry.parentId ? 'Eliminar carpeta' : 'Eliminar proyecto'" (click)="confirmDeleteProject(entry)"><app-icon name="trash-2" [size]="18" /></button>
+        }
+      </div>
+    </div>
+  </ng-template>
+
+  <ng-template #analysisState>
+    @if (analysis(); as job) {
+      @if (job.state === 'not_started') {
+        @if (canAnalyze()) {
+          <span>El análisis envía este PDF al agente y consume API.</span>
+          <button type="button" class="btn small" [disabled]="processing()" (click)="startAnalysis()"><app-icon name="scan-search" [size]="16" /> {{ processing() ? 'Enviando…' : 'Analizar PDF' }}</button>
+        } @else { <span>Un editor debe analizar esta versión primero.</span> }
+      } @else if (job.state === 'completed' || job.state === 'partial') {
+        @if ((job.progress?.pages?.length ?? 0) > 1) {
+          <label class="field">Hoja
+            <select [ngModel]="chatPage()" (ngModelChange)="changeChatPage($event)" [disabled]="chatSending()">
+              @for (p of job.progress?.pages; track p.number) {
+                <option [ngValue]="p.number">{{ p.number }}{{ p.status === 'failed' ? ' · error' : '' }}</option>
+              }
+            </select>
+          </label>
+        }
+        <span>{{ job.progress?.pending_reviews }} hallazgos pendientes en el documento.</span>
+      } @else if (job.state === 'failed' || job.state === 'lost' || job.state === 'submission_error') {
+        <span class="error-text">No se completó el análisis de esta versión.</span>
+      } @else {
+        <span>{{ job.state === 'archiving' ? 'Guardando los resultados' : 'Procesando PDF' }} · {{ job.progress?.progress ?? 0 }} %</span>
+        <div class="bar busy" role="progressbar" aria-label="Progreso del análisis" [attr.aria-valuenow]="job.progress?.progress ?? 0" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="job.progress?.progress ?? 0"></i></div>
+      }
+      @if (job.warning) { <span class="error-text">{{ job.warning }}</span> }
+    }
+  </ng-template>
+
+  <ng-template #analysisGate>
+    <div class="side-note">
+      @if (resultState() === 'loading') {
+        <span class="spinner" aria-hidden="true"></span><p role="status">Cargando el análisis de la hoja…</p>
+      } @else if (resultState() === 'error') {
+        <app-icon name="circle-alert" [size]="28" /><strong>No se pudo cargar el análisis</strong>
+        <button type="button" class="btn secondary small" (click)="reloadResult()">Reintentar</button>
+      } @else if (chatStatus() === 'unconfigured' || chatStatus() === 'unavailable' || chatStatus() === 'error') {
+        <app-icon name="bot" [size]="28" /><strong>Hestia aún no está disponible</strong>
+        <p>{{ chatStatus() === 'unconfigured' ? 'El servicio de inteligencia artificial aún no está configurado.' : 'No pudimos conectar con el servicio de inteligencia artificial.' }}</p>
+        <button type="button" class="btn secondary small" (click)="checkChatStatus()">Volver a comprobar</button>
+      } @else if (!analysis()) {
+        @if (chatError()) { <app-icon name="circle-alert" [size]="28" /><p role="alert">{{ chatError() }}</p> }
+        @else { <span class="spinner" aria-hidden="true"></span><p role="status">Consultando el estado del análisis…</p> }
+      } @else {
+        <span class="hestia-mark"><app-icon name="scan-search" [size]="24" /></span>
+        <strong>{{ gateTitle() }}</strong>
+        @if (analysis()?.state === 'not_started') { <p>Hestia lee la hoja, marca cada dato sobre el plano y separa las contradicciones del dibujo de los errores de lectura.</p> }
+        <div class="hestia-status"><ng-container [ngTemplateOutlet]="analysisState" /></div>
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #reviewCard let-card>
+    <button type="button" class="finding" [id]="'item-' + card.id" [class.selected]="activeItem() === card.id" [disabled]="!card.evidence.length" [attr.aria-pressed]="activeItem() === card.id" (click)="selectCard(card)">
+      <span class="entry-bar" [class.bad]="card.kind === 'discrepancy'" [class.warn]="card.kind === 'review'" [class.ai]="card.kind === 'repair'"></span>
+      <span class="finding-body">
+        <strong>{{ card.title }}</strong>
+        @if (card.subject) { <span class="finding-meta">{{ card.subject }}</span> }
+        <span class="finding-text">{{ card.text }}</span>
+        @if (card.changed.length) { <span class="finding-fix">@for (value of card.changed; track $index) { <span>{{ value }}</span> }</span> }
+      </span>
+      <span class="chip" [class.bad]="card.kind === 'discrepancy'" [class.warn]="card.kind === 'review'" [class.ai]="card.kind === 'repair'">{{ card.chip }}</span>
+    </button>
+  </ng-template>
+
+  <ng-template #hestiaPanel>
+    <section class="hestia ai-card" aria-label="Chat con Hestia IA">
+      @if (!viewerOpen()) {
+        <header class="hestia-head">
+          <span class="hestia-mark" aria-hidden="true"><app-icon name="sparkles" /></span>
+          <div><strong>Hestia IA</strong><small>Asistente de planos</small></div>
+          <button type="button" class="icon-btn small" aria-label="Cerrar chat" title="Cerrar chat" (click)="chatOpen.set(false)"><app-icon name="x" [size]="18" /></button>
+        </header>
+      }
+      <div class="hestia-body" aria-live="polite">
+        @if (chatStatus() === 'unconfigured' || chatStatus() === 'unavailable') {
+          <div class="hestia-empty">
+            <span class="hestia-mark" aria-hidden="true"><app-icon name="bot" [size]="28" /></span>
+            <strong>Hestia aún no está disponible</strong>
+            <p>{{ chatStatus() === 'unconfigured' ? 'El servicio de inteligencia artificial aún no está configurado.' : 'No pudimos conectar con el servicio de inteligencia artificial.' }}</p>
+            <button type="button" class="btn secondary small" (click)="checkChatStatus()">Volver a comprobar</button>
+          </div>
+        } @else if (chatStatus() === 'checking') {
+          <div class="hestia-empty"><span class="spinner" aria-hidden="true"></span><p>Comprobando el servicio…</p></div>
+        } @else if (chatStatus() === 'error') {
+          <div class="hestia-empty"><p>{{ chatError() }}</p><button type="button" class="btn secondary small" (click)="checkChatStatus()">Reintentar</button></div>
+        } @else {
+          @if (chatVersion(); as version) {
+            <div class="hestia-status">
+              <span class="hestia-file">Versión {{ version.number }} · {{ version.filename }}</span>
+              <ng-container [ngTemplateOutlet]="analysisState" />
+            </div>
+          }
+          @for (message of messages(); track $index; let index = $index) {
+            @if (message.role === 'Tú') {
+              <p class="bubble user">{{ message.text }}</p>
+            } @else {
+              <div class="bubble-wrap">
+                <p class="bubble">{{ message.text }}</p>
+                @if (message.sources?.length) {
+                  <div class="sources">
+                    @for (source of message.sources; track $index; let position = $index) {
+                      <button type="button" class="source" [id]="'item-m' + index + '-s' + position" [class.pending]="source.requires_confirmation" [class.selected]="activeItem() === 'm' + index + '-s' + position"
+                        [disabled]="!viewerOpen() || !source.evidence_ids?.length" [attr.title]="viewerOpen() && source.evidence_ids?.length ? 'Ver en el plano' : null" (click)="selectSource('m' + index + '-s' + position, source)">
+                        <app-icon [name]="source.requires_confirmation ? 'triangle-alert' : 'map-pin'" [size]="16" />
+                        <span>@if (source.requires_confirmation) { <strong>Por revisar · </strong> }{{ source.text }}</span>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          } @empty {
+            @if (!chatPlan()) {
+              <div class="hestia-empty"><span class="hestia-mark" aria-hidden="true"><app-icon name="sparkles" [size]="28" /></span><strong>Hola, soy Hestia</strong><p>Selecciona un plano para consultar su análisis.</p></div>
+            } @else if (canAsk()) {
+              <div class="hestia-empty">
+                <span class="hestia-mark" aria-hidden="true"><app-icon name="sparkles" [size]="28" /></span>
+                <strong>Ya puedes preguntar por la hoja</strong>
+                <p>Respondo con los datos leídos del plano y te muestro dónde está cada uno.</p>
+                <div class="suggestions">
+                  <button type="button" class="chip chip-toggle" (click)="question = '¿Qué discrepancias tiene el plano?'">¿Qué discrepancias tiene el plano?</button>
+                  <button type="button" class="chip chip-toggle" (click)="question = 'Muestra la lista de válvulas'">Muestra la lista de válvulas</button>
+                  <button type="button" class="chip chip-toggle" (click)="question = '¿Qué revisiones tiene el plano?'">¿Qué revisiones tiene el plano?</button>
+                </div>
+              </div>
+            } @else if (!analysis() && !chatError()) {
+              <div class="hestia-empty"><span class="spinner" aria-hidden="true"></span><p>Consultando el estado del análisis…</p></div>
+            }
+          }
+          @if (chatSending()) { <p class="bubble typing" role="status">Hestia está consultando la hoja…</p> }
+          @if (chatError()) { <p class="error-text" role="alert">{{ chatError() }}</p> }
+        }
+      </div>
+      @if (chatPickerOpen() && !viewerOpen()) {
+        <div class="hestia-picker">
+          <span class="sources-title">Agregar un plano</span>
+          @for (plan of plans(); track plan.id) {
+            <button type="button" (click)="attachChatPlan(plan)"><app-icon name="file-text" [size]="18" /> {{ plan.name }}</button>
+          } @empty { <p class="hint">Abre una carpeta con planos para seleccionarlos aquí.</p> }
+        </div>
+      }
+      <form class="compose" (ngSubmit)="ask()">
+        @if (!viewerOpen()) {
+          @if (chatPlan(); as plan) {
+            <div class="attachment"><app-icon name="file-text" [size]="16" /><span>{{ plan.name }}</span><button type="button" aria-label="Quitar plano" [disabled]="chatSending()" (click)="chatPlan.set(null); messages.set([])"><app-icon name="x" [size]="14" /></button></div>
+          }
+        }
+        <div class="compose-row">
+          @if (!viewerOpen()) {
+            <button type="button" class="icon-btn" aria-label="Agregar plano" title="Agregar plano" [attr.aria-expanded]="chatPickerOpen()" [disabled]="chatSending()" (click)="chatPickerOpen.update(value => !value)"><app-icon name="paperclip" [size]="18" /></button>
+          }
+          <textarea name="hestiaQuestion" [(ngModel)]="question" maxlength="500" rows="1" aria-label="Escribe tu pregunta" placeholder="Pregunta por la hoja…" [disabled]="chatSending()" (keydown.enter)="submitOnEnter($event)"></textarea>
+          <button class="icon-btn send" type="submit" aria-label="Enviar pregunta" title="Enviar" [disabled]="chatStatus() !== 'ready' || !canAsk() || question.trim().length < 3 || chatSending()"><app-icon name="arrow-up" [size]="18" /></button>
+        </div>
+      </form>
+    </section>
+  </ng-template>
+
+  @if (!viewerOpen() && chatOpen()) {
+    <div class="hestia-dock"><ng-container [ngTemplateOutlet]="hestiaPanel" /></div>
+  }
+
+  @if (viewerOpen()) {
+    @if (selected(); as plan) {
+      <div class="viewer-backdrop" (click)="closePreviews()">
+        <section class="viewer" id="pdf-viewer" role="dialog" aria-modal="true" aria-label="Visor de planos" (click)="$event.stopPropagation()">
+          <header class="viewer-head">
+            <span class="tile-icon tile-pdf" aria-hidden="true">PDF</span>
+            <div class="viewer-title"><strong>{{ plan.name }}</strong><small>{{ project()?.name }}</small></div>
+            <span class="grow"></span>
+            <label class="select-pill"><app-icon name="layers" [size]="18" /><select [ngModel]="viewedVersionId()" (ngModelChange)="selectViewerVersion($event)" [disabled]="busy() || previewLoading()" aria-label="Versión del PDF">
+              @if (!viewedVersionId()) { <option value="" disabled>Comparando versiones</option> }
+              @for (revision of pdfRevisions(); track revision.id) { <option [value]="revision.id">Versión {{ revision.number }} · {{ revision.filename }}</option> }
+            </select></label>
+            <button type="button" class="icon-btn" aria-label="Cerrar visor" title="Cerrar visor" (click)="closePreviews()"><app-icon name="x" /></button>
+          </header>
+          <div class="viewer-body">
+            <div class="viewer-stage" [class.compare]="previews().length === 2">
+              @if (previewLoading()) {
+                <div class="viewer-state" role="status"><span class="row-line"><span class="spinner" aria-hidden="true"></span> Abriendo PDF…</span></div>
+              } @else if (previewExpired()) {
+                <div class="viewer-state" role="status"><p>El acceso temporal al PDF ha expirado.</p><button type="button" class="btn secondary small" (click)="renewPreview()">Renovar acceso</button></div>
+              } @else if (previewError()) {
+                <div class="viewer-state" role="alert"><p>{{ previewError() }}</p><button type="button" class="btn secondary small" (click)="renewPreview()">Reintentar</button></div>
+              } @else {
+                @for (preview of previews(); track preview.id) {
+                  <div class="viewer-pane">
+                    @if (previews().length > 1) { <span class="viewer-pane-label">{{ preview.label }}</span> }
+                    <app-plan-viewer [src]="preview.src" [label]="preview.label" [page]="comparing() ? 1 : chatPage()" [marks]="viewerMarks()" [active]="activeMarks()" [focus]="viewerFocus()"
+                      (markClick)="onMarkClick($event)" (pageChange)="onViewerPage($event)" (failed)="viewerFailed(preview)" />
+                  </div>
+                }
+              }
+            </div>
+            <aside class="viewer-side" aria-label="Análisis del plano">
+              <div class="tabs" role="tablist" aria-label="Paneles del visor">
+                <button type="button" class="tab" role="tab" [class.active]="viewerTab() === 'findings'" [attr.aria-selected]="viewerTab() === 'findings'" (click)="setViewerTab('findings')"><span class="tab-icon"><app-icon name="list-checks" [size]="18" /></span><span class="tab-label">Hallazgos</span>@if (pendingCards().length) { <span class="count">{{ pendingCards().length }}</span> }</button>
+                <button type="button" class="tab" role="tab" [class.active]="viewerTab() === 'chat'" [attr.aria-selected]="viewerTab() === 'chat'" (click)="setViewerTab('chat')"><span class="tab-icon"><app-icon name="sparkles" [size]="18" /></span><span class="tab-label">Hestia IA</span></button>
+                <button type="button" class="tab" role="tab" [class.active]="viewerTab() === 'ifc'" [attr.aria-selected]="viewerTab() === 'ifc'" (click)="setViewerTab('ifc')"><span class="tab-icon"><app-icon name="box" [size]="18" /></span><span class="tab-label">IFC</span></button>
+              </div>
+              <div class="panel" [class.chat]="viewerTab() === 'chat'" role="tabpanel">
+                @if (viewerTab() === 'chat') {
+                  <ng-container [ngTemplateOutlet]="hestiaPanel" />
+                } @else if (comparing()) {
+                  <div class="side-note"><app-icon name="git-compare" [size]="28" /><strong>Comparando versiones</strong><p>Elige una sola versión en el selector para ver sus hallazgos y generar el IFC.</p></div>
+                } @else if (!sheet()) {
+                  <ng-container [ngTemplateOutlet]="analysisGate" />
+                } @else if (viewerTab() === 'ifc') {
+                  <div class="side-scroll">
+                    @if (!valveRows().length && !blockedGroups().length) {
+                      <div class="side-note"><app-icon name="box" [size]="28" /><strong>Sin válvulas para exportar</strong><p>Esta hoja no tiene una lista de válvulas que se pueda llevar a IFC.</p></div>
+                    } @else {
+                      <div class="card">
+                        <div class="card-head"><app-icon name="box" /><h3>Válvulas para el IFC</h3><span class="count">{{ selectedValves().length }} de {{ valveRows().length }}</span></div>
+                        <p class="hint">Marca solo las válvulas cuyo símbolo e identidad confirmas en el plano y dales su código de activo. El archivo lleva los valores ya corregidos por Opus.</p>
+                        <div class="list">
+                          @for (row of valveRows(); track row.id) {
+                            <div class="valve" [id]="'item-' + row.id" [class.selected]="activeItem() === row.id">
+                              <input type="checkbox" [checked]="valvePick(row).checked" [disabled]="!canExport() || ifcBusy()" [attr.aria-label]="'Confirmo el símbolo y la identidad de ' + row.tag + ', ' + row.order" (change)="toggleValve(row, $any($event.target).checked)">
+                              <div class="valve-body">
+                                <button type="button" class="valve-text" (click)="locateValve(row)"><strong>{{ row.tag }}</strong><small>{{ row.order }}{{ row.service ? ' · ' + row.service : '' }}</small></button>
+                                @if (valvePick(row).checked) {
+                                  <input class="valve-asset" [value]="valvePick(row).asset" maxlength="100" autocomplete="off" spellcheck="false" [attr.aria-label]="'Código de activo de ' + row.tag + ', ' + row.order" placeholder="Código de activo" [disabled]="ifcBusy()" (input)="setValveAsset(row, $any($event.target).value)">
+                                }
+                              </div>
+                              <button type="button" class="icon-btn small" [attr.aria-label]="'Ver ' + row.tag + ' en el plano, ' + row.order" title="Ver en el plano" (click)="locateValve(row)"><app-icon name="locate-fixed" [size]="18" /></button>
+                            </div>
+                          } @empty { <p class="hint">Ninguna válvula de esta hoja está lista para exportarse.</p> }
+                        </div>
+                      </div>
+                      @if (blockedGroups().length) {
+                        <div class="card">
+                          <div class="card-head"><app-icon name="shield" /><h3>Fuera del IFC</h3><span class="count">{{ blockedGroups().length }}</span></div>
+                          <p class="hint">Estas válvulas no se exportan hasta resolver lo que las bloquea.</p>
+                          <div class="list">
+                            @for (group of blockedGroups(); track group.tag) {
+                              <div class="entry"><span class="entry-bar bad"></span><div class="entry-body"><strong>{{ group.tag }}</strong><span class="finding-text">{{ group.reasons }}</span></div></div>
+                            }
+                          </div>
+                        </div>
+                      }
+                    }
+                  </div>
+                  <div class="side-foot">
+                    @if (ifcOutput(); as output) {
+                      <div class="result-note" role="status">
+                        <strong>IFC generado con {{ output.valves.length }} {{ output.valves.length === 1 ? 'válvula' : 'válvulas' }}</strong>
+                        <span>{{ output.ifc_schema }} · {{ output.not_exported?.length ?? 0 }} fuera del archivo · {{ output.discrepancies?.length ?? 0 }} discrepancias por confirmar · {{ output.repairs?.length ?? 0 }} correcciones de Opus aplicadas</span>
+                        <button type="button" class="btn secondary small" (click)="saveIfc()"><app-icon name="download" [size]="16" /> Descargar de nuevo</button>
+                      </div>
+                    }
+                    @if (ifcError()) { <p class="error-text" role="alert">{{ ifcError() }}</p> }
+                    @else if (ifcProblem()) { <p class="error-text" role="alert">{{ ifcProblem() }}</p> }
+                    @if (canExport()) {
+                      <button type="button" class="btn" [disabled]="!selectedValves().length || !!ifcProblem() || ifcBusy()" (click)="exportIfc()"><app-icon name="file-box" [size]="18" /> {{ ifcBusy() ? 'Generando…' : 'Generar IFC' }} <span class="btn-count">{{ selectedValves().length }}</span></button>
+                    } @else { <p class="hint">Solo un editor de la carpeta puede generar el IFC.</p> }
+                  </div>
+                } @else {
+                  <div class="side-scroll">
+                    <div class="card">
+                      <div class="card-head"><app-icon name="file-text" /><h3>Hoja analizada</h3></div>
+                      @if (sheet()?.title?.['description']; as description) { <p class="finding-text">{{ description }}</p> }
+                      <dl class="sheet-facts">
+                        @for (fact of sheetFacts(); track fact.label) { <div class="tile"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
+                      </dl>
+                    </div>
+                    <div class="card">
+                      <div class="card-head"><app-icon name="triangle-alert" /><h3>Por confirmar</h3><span class="count">{{ pendingCards().length }}</span></div>
+                      <p class="hint">Contradicciones del plano o lecturas dudosas que una persona debe confirmar. Pulsa una para verla en el plano.</p>
+                      <div class="list">
+                        @for (card of pendingCards(); track card.id) {
+                          <ng-container [ngTemplateOutlet]="reviewCard" [ngTemplateOutletContext]="{ $implicit: card }" />
+                        } @empty { <p class="hint">Sin discrepancias por confirmar en esta hoja.</p> }
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div class="card-head"><app-icon name="wand-sparkles" /><h3>Corregido por Opus</h3><span class="count">{{ repairCards().length }}</span></div>
+                      <p class="hint">Errores de lectura del OCR que Opus corrigió mirando la imagen. No requieren decisión.</p>
+                      <div class="list">
+                        @for (card of shownRepairs(); track card.id) {
+                          <ng-container [ngTemplateOutlet]="reviewCard" [ngTemplateOutletContext]="{ $implicit: card }" />
+                        } @empty { <p class="hint">Opus no necesitó corregir lecturas en esta hoja.</p> }
+                      </div>
+                      @if (repairCards().length > 4) {
+                        <button type="button" class="btn secondary small more" [attr.aria-expanded]="showAllRepairs()" (click)="showAllRepairs.set(!showAllRepairs())">{{ showAllRepairs() ? 'Ver menos' : 'Ver las ' + repairCards().length + ' correcciones' }}</button>
+                      }
+                    </div>
+                  </div>
+                  <div class="side-foot">
+                    <button type="button" class="btn outline" [disabled]="bcfBusy()" (click)="downloadBcf()"><app-icon name="download" [size]="18" /> {{ bcfBusy() ? 'Descargando…' : 'Descargar hallazgos en BCF' }}</button>
+                  </div>
+                }
+              </div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    }
+  }
+}
+
+@if (dialog(); as kind) {
+  <div class="sheet-backdrop" (click)="!busy() && closeDialog()">
+    <section class="sheet" [class.compact]="kind === 'delete' || kind === 'delete-project'" [class.wide]="kind === 'publish'" role="dialog" aria-modal="true" aria-labelledby="dialog-title" (click)="$event.stopPropagation()">
+      <header class="sheet-head"><h2 id="dialog-title">{{ dialogTitle() }}</h2><button type="button" class="icon-btn" aria-label="Cerrar" title="Cerrar" [disabled]="busy()" (click)="closeDialog()"><app-icon name="x" /></button></header>
+      @if (kind === 'project' || kind === 'folder' || kind === 'upload') {
+        <form #creationForm="ngForm" class="sheet-scroll" (ngSubmit)="creationForm.valid && submitCreation()">
+          <div class="sheet-body">
+            @if (kind === 'folder') {
+              <div class="card form">
+                <div class="card-head"><app-icon name="building-2" /><h3>Ubicación</h3></div>
+                <label class="field">Proyecto<select name="destinationId" [(ngModel)]="destinationId" required>@for (target of folderTargets(); track target.id) { <option [value]="target.id">{{ target.name }}</option> }</select></label>
+              </div>
+            }
+            @if (kind === 'upload') {
+              <div class="card form">
+                <div class="card-head"><app-icon name="folder" /><h3>Destino</h3></div>
+                <label class="field">Carpeta de destino<select name="destinationId" [ngModel]="destinationId" (ngModelChange)="changeUploadDestination($event)" required>@for (target of uploadTargets(); track target.id) { <option [value]="target.id">{{ target.name }}</option> }</select></label>
+                <label class="field">Tipo de subida<select name="uploadMode" [ngModel]="uploadMode" (ngModelChange)="changeUploadMode($event)"><option value="new">Crear un plano nuevo</option><option value="version">Nueva versión de un plano existente</option></select></label>
+                @if (uploadMode === 'version') {
+                  <label class="field">Plano existente<select name="uploadPlanId" [(ngModel)]="uploadPlanId" required [disabled]="uploadPlansLoading() || !!uploadPlansError()"><option value="">Seleccionar plano</option>@for (plan of uploadPlans(); track plan.id) { <option [value]="plan.id" [disabled]="plan.revisionCount >= 5">{{ plan.name }}{{ plan.revisionCount ? ' · ' + plan.revisionCount + '/5 versiones' : '' }}{{ plan.revisionCount >= 5 ? ' · límite alcanzado' : '' }}</option> }</select></label>
+                  @if (uploadPlansLoading()) { <p class="hint" role="status">Cargando planos…</p> }
+                  @else if (uploadPlansError()) { <p class="error-text" role="alert">{{ uploadPlansError() }}</p><div class="actions"><button type="button" class="btn secondary small" (click)="loadUploadPlans()">Reintentar</button></div> }
+                  @else if (!uploadPlans().length) { <p class="hint">Esta carpeta todavía no tiene planos.</p> }
+                }
+              </div>
+              <div class="card form">
+                <div class="card-head"><app-icon name="file-up" /><h3>Archivo</h3></div>
+                <label class="dropzone" [class.filled]="!!initialFile">
+                  <span class="dropzone-icon"><app-icon name="cloud-upload" /></span>
+                  <strong>{{ initialFile?.name || 'Seleccionar PDF' }}</strong>
+                  <span class="hint">Archivo PDF de hasta 10 GB</span>
+                  <input type="file" accept=".pdf,application/pdf" aria-label="Archivo PDF" [disabled]="busy()" (change)="chooseInitialFile($event)">
+                </label>
+              </div>
+            }
+            <div class="card form">
+              <div class="card-head"><app-icon name="square-pen" /><h3>{{ kind === 'upload' && uploadMode === 'version' ? 'Cambio' : 'Datos' }}</h3></div>
+              @if (kind === 'upload' && uploadMode === 'version') {
+                <label class="field">Descripción del cambio<input name="uploadVersionMessage" [(ngModel)]="uploadVersionMessage" maxlength="250" required></label>
+              } @else {
+                <label class="field">Nombre<input name="creationName" [(ngModel)]="creationName" required maxlength="100" placeholder="{{ kind === 'project' ? 'Nombre del proyecto' : kind === 'folder' ? 'Nombre de la carpeta' : 'Nombre del plano' }}"></label>
+                <label class="field">Descripción (opcional)<textarea name="creationDescription" [(ngModel)]="creationDescription" maxlength="500"></textarea></label>
+              }
+            </div>
+            @if (kind === 'upload') {
+              <div class="card ai-card form">
+                @if (uploadMode === 'version') {
+                  <label class="check"><input type="checkbox" name="reviewUpload" [(ngModel)]="reviewUpload" [disabled]="busy()">
+                    <span>Revisar los cambios con Hestia antes de confirmar<small>Hestia lee el PDF, lo compara con la versión vigente y redacta una observación. La versión se crea cuando la confirmas en la página del plano. Consume API.</small></span>
+                  </label>
+                }
+                @if (uploadMode !== 'version' || !reviewUpload) {
+                  <label class="check"><input type="checkbox" name="analyzeUpload" [(ngModel)]="analyzeUpload" [disabled]="busy()">
+                    <span>Analizar con Hestia al subir<small>Envía el PDF al agente y consume API. También puedes hacerlo después.</small></span>
+                  </label>
+                }
+              </div>
+            }
+          </div>
+          <footer class="sheet-foot">
+            <button type="button" class="btn secondary" [disabled]="busy()" (click)="closeDialog()">Cancelar</button>
+            <button class="btn" [disabled]="busy() || !creationForm.valid || (kind === 'upload' && uploadMode === 'version' ? (!uploadPlanId || !uploadVersionMessage.trim() || uploadPlansLoading() || !!uploadPlansError()) : !creationName.trim()) || (kind === 'upload' && !initialFile)">{{ kind === 'upload' ? (uploadMode === 'version' && reviewUpload ? 'Enviar a revisión' : analyzeUpload ? 'Subir y analizar' : 'Subir archivo') : 'Crear' }}</button>
+          </footer>
+        </form>
+      } @else if (dialogProject(); as target) {
+        @if (kind === 'edit-folder') {
+          <form #editFolderForm="ngForm" class="sheet-scroll" (ngSubmit)="editFolderForm.valid && saveFolder()">
+            <div class="sheet-body">
+              <div class="card form">
+                <div class="card-head"><app-icon name="folder" /><h3>Datos de la carpeta</h3></div>
+                <label class="field">Nombre<input name="folderName" [(ngModel)]="creationName" maxlength="100" required></label>
+                <label class="field">Descripción<textarea name="folderDescription" [(ngModel)]="creationDescription" maxlength="500"></textarea></label>
+              </div>
+            </div>
+            <footer class="sheet-foot">
+              <button type="button" class="btn secondary" [disabled]="busy()" (click)="closeDialog()">Cancelar</button>
+              <button class="btn" [disabled]="busy() || !editFolderForm.valid || !creationName.trim()">Guardar cambios</button>
+            </footer>
+          </form>
+        } @else {
+          <div class="sheet-body">
+            <p>¿Confirmas que deseas eliminar <strong>{{ target.name }}</strong>?</p>
+            <p class="hint">{{ target.parentId ? 'La carpeta y sus planos dejarán de estar disponibles.' : 'El proyecto, sus carpetas y todos sus planos dejarán de estar disponibles.' }} Las versiones y los datos históricos se conservarán.</p>
+          </div>
+          <footer class="sheet-foot">
+            <button type="button" class="btn secondary" [disabled]="busy()" (click)="closeDialog()">Cancelar</button>
+            <button type="button" class="btn danger-solid" [disabled]="busy()" (click)="deleteProject()">Eliminar {{ target.parentId ? 'carpeta' : 'proyecto' }}</button>
+          </footer>
+        }
+      } @else if (dialogPlan(); as plan) {
+        @if (kind === 'share') {
+          <div class="sheet-body">
+            <div class="sheet-file"><span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>{{ plan.name }}</div>
+            <div class="card form">
+              <div class="card-head"><app-icon name="link" /><h3>Enlace al plano</h3></div>
+              <p class="hint">El enlace funciona para las personas con acceso autorizado a la carpeta.</p>
+              <input [value]="shareLink" readonly aria-label="Enlace al plano" (focus)="$any($event.target).select()">
+              <div class="actions">
+                <button type="button" class="btn small" (click)="copyShare()"><app-icon name="copy" [size]="16" /> Copiar enlace</button>
+                @if (project()?.canManage) { <button type="button" class="btn secondary small" (click)="openShare(plan, 'publish')"><app-icon name="send" [size]="16" /> Publicar por WhatsApp</button> }
+              </div>
+            </div>
+            @if (project()?.canManage) {
+              <form class="card form" (ngSubmit)="shareFolderAccess()">
+                <div class="card-head"><app-icon name="user-plus" /><h3>Dar acceso a la carpeta</h3></div>
+                <p class="hint">El permiso se aplica a todos los planos de esta carpeta.</p>
+                <label class="field">Usuario existente<input name="shareUsername" [(ngModel)]="shareUsername" required autocomplete="off"></label>
+                <label class="field">Rol<select name="shareRole" [(ngModel)]="shareRole">@for (role of roles; track role.value) { <option [ngValue]="role.value">{{ role.label }}</option> }</select></label>
+                <div class="actions"><button class="btn small" [disabled]="busy() || !shareUsername.trim()">Asignar acceso</button></div>
+              </form>
+            }
+          </div>
+          <footer class="sheet-foot"><button type="button" class="btn secondary" (click)="closeDialog()">Cerrar</button></footer>
+        } @else if (kind === 'publish') {
+          <div class="sheet-body">
+            <div class="sheet-file"><span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>{{ plan.name }}</div>
+            <div class="card form">
+              <div class="card-head"><app-icon name="send" /><h3>Envío del plano</h3></div>
+              <p class="hint">Envía la última versión del plano como PDF adjunto a usuarios activos con teléfono registrado. El archivo podrá descargarse directamente desde WhatsApp. Tamaño máximo de envío: 100 MB.</p>
+              @if (whatsappConfigured() === null) { <p class="hint" role="status">Comprobando WhatsApp Business…</p> }
+              @else if (!whatsappConfigured()) {
+                <p class="error-text" role="status">{{ whatsappStatusError() || 'WhatsApp Business aún no está configurado. Inicia el backend con start-supabase.cmd -WhatsApp.' }}</p>
+                <div class="actions"><button type="button" class="btn secondary small" (click)="checkWhatsappStatus(plan)">Comprobar nuevamente</button></div>
+              }
+            </div>
+            <form class="card form" (ngSubmit)="searchWhatsapp()">
+              <div class="card-head"><app-icon name="users" /><h3>Destinatarios</h3></div>
+              <label class="field">Enviar a<select name="whatsappMode" [(ngModel)]="whatsappMode" (ngModelChange)="clearWhatsappResults()" [disabled]="busy()"><option value="user">Usuario específico</option><option value="role">Por rol de usuario</option></select></label>
+              @if (whatsappMode === 'user') {
+                <label class="field">Buscar usuario<input name="whatsappQuery" [(ngModel)]="whatsappQuery" (ngModelChange)="clearWhatsappResults()" placeholder="Usuario o correo" maxlength="254" required [disabled]="busy()"></label>
+              } @else {
+                <label class="field">Rol<select name="whatsappRole" [(ngModel)]="whatsappRole" (ngModelChange)="clearWhatsappResults()" [disabled]="busy()"><option value="ADMIN">Administrador</option>@for (role of roles; track role.value) { <option [ngValue]="role.value">{{ role.label }}</option> }</select></label>
+              }
+              <div class="actions"><button type="submit" class="btn secondary small" [disabled]="busy() || whatsappLoading() || (whatsappMode === 'user' && whatsappQuery.trim().length < 2)"><app-icon name="search" [size]="16" /> {{ whatsappLoading() ? 'Buscando…' : 'Buscar destinatarios' }}</button></div>
+              @if (whatsappError()) { <p class="error-text" role="alert">{{ whatsappError() }}</p> }
+              @if (whatsappSearched()) {
+                <p class="hint">{{ whatsappRecipients().length }} usuarios encontrados</p>
+                @if (whatsappMode === 'role' && whatsappPending().length) {
+                  <div class="actions"><button type="button" class="btn small" [disabled]="busy() || !whatsappConfigured()" (click)="sendWhatsapp(whatsappPending())"><app-icon name="send" [size]="16" /> Enviar a todo el rol ({{ whatsappPending().length }})</button></div>
+                }
+                <div class="list">
+                  @for (recipient of whatsappRecipients(); track recipient.id) {
+                    <div class="entry person"><span class="avatar" aria-hidden="true">{{ recipient.username.charAt(0) }}</span>
+                      <div class="entry-body"><strong>{{ recipient.username }}</strong>
+                        <span class="entry-meta">{{ recipient.role ? roleLabel(recipient.role) : 'Sin rol asignado' }}</span>
+                        @switch (recipient.status) {
+                          @case ('READY') { <span class="entry-meta">{{ recipient.phone }}</span> }
+                          @case ('NO_PHONE') { <span class="entry-meta">Sin teléfono registrado. Agrega el número en Administración de usuarios.</span> }
+                          @case ('INACTIVE') { <span class="entry-meta">Cuenta inactiva.</span> }
+                        }
+                        @if (whatsappSent().has(recipient.id)) { <span class="chip ok">Mensaje aceptado por WhatsApp</span> }
+                        @if (whatsappFailures()[recipient.id]) { <span class="error-text" role="alert">{{ whatsappFailures()[recipient.id] }}</span> }
+                      </div>
+                      <div class="entry-side">
+                        @if (recipient.status === 'READY' && !whatsappSent().has(recipient.id)) {
+                          <button type="button" class="btn secondary small" [disabled]="busy() || !whatsappConfigured()" (click)="sendWhatsapp([recipient])">Enviar</button>
+                        }
+                      </div>
+                    </div>
+                  } @empty { <p class="hint">No se encontraron usuarios. Comprueba el nombre, correo o rol seleccionado.</p> }
+                </div>
+              }
+            </form>
+          </div>
+          <footer class="sheet-foot"><button type="button" class="btn secondary" [disabled]="busy()" (click)="closeDialog()">Cerrar</button></footer>
+        } @else if (kind === 'history') {
+          <div class="sheet-body">
+            <div class="sheet-file"><span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>{{ plan.name }}</div>
+            <div class="list cards">
+              @for (revision of menuVersions(); track revision.id) {
+                <article class="entry">
+                  <span class="entry-bar"></span>
+                  <div class="entry-body"><strong>{{ revision.message || revision.filename }}</strong>
+                    <span class="entry-meta">Versión {{ revision.number }}<i aria-hidden="true"></i>{{ revision.author }}<i aria-hidden="true"></i>{{ revision.createdAt | date:'dd/MM/yyyy HH:mm' }}</span>
+                    <span class="entry-meta">{{ revision.filename }}</span></div>
+                  <div class="entry-side"><button type="button" class="btn secondary small" [disabled]="busy()" (click)="viewVersion(plan, revision)">{{ isPdf(revision) ? 'Ver PDF' : 'Descargar' }}</button></div>
+                </article>
+              } @empty { <p class="hint">Este archivo todavía no tiene cambios registrados.</p> }
+            </div>
+          </div>
+          <footer class="sheet-foot"><button type="button" class="btn secondary" (click)="closeDialog()">Cerrar</button></footer>
+        } @else if (kind === 'versions') {
+          <div class="sheet-body">
+            <div class="sheet-file"><span class="tile-icon" [class.tile-pdf]="plan.fileType !== 'DWG'" [class.tile-dwg]="plan.fileType === 'DWG'" aria-hidden="true">{{ plan.fileType || 'PLN' }}</span>{{ plan.name }}</div>
+            <div class="list cards">
+              @for (revision of menuVersions(); track revision.id) {
+                <div class="entry">
+                  <span class="entry-bar"></span>
+                  <div class="entry-body"><strong>Versión {{ revision.number }} · {{ revision.filename }}</strong><span class="entry-meta">{{ revision.createdAt | date:'dd/MM/yyyy HH:mm' }}<i aria-hidden="true"></i>{{ revision.author }}</span></div>
+                  <div class="entry-side">
+                    @if (isPdf(revision)) { <button type="button" class="btn secondary small" [disabled]="busy()" (click)="viewVersion(plan, revision)">Ver</button> }
+                    <button type="button" class="icon-btn small" [attr.aria-label]="'Descargar la versión ' + revision.number" title="Descargar" [disabled]="busy()" (click)="download(plan, revision)"><app-icon name="download" [size]="18" /></button>
+                  </div>
+                </div>
+              } @empty { <p class="hint">Este plano todavía no tiene versiones.</p> }
+            </div>
+            @if (menuVersions().filter(isPdf).length > 1) {
+              <form class="card form" (ngSubmit)="compare(plan)">
+                <div class="card-head"><app-icon name="git-compare" /><h3>Comparar versiones</h3></div>
+                <div class="form-row">
+                  <label class="field">Versión A<select name="left" [(ngModel)]="compareLeft"><option value="">Seleccionar</option>@for (revision of menuVersions(); track revision.id) { @if (isPdf(revision)) { <option [value]="revision.id">v{{ revision.number }} · {{ revision.filename }}</option> } }</select></label>
+                  <label class="field">Versión B<select name="right" [(ngModel)]="compareRight"><option value="">Seleccionar</option>@for (revision of menuVersions(); track revision.id) { @if (isPdf(revision)) { <option [value]="revision.id">v{{ revision.number }} · {{ revision.filename }}</option> } }</select></label>
+                </div>
+                <div class="actions"><button class="btn small" [disabled]="busy() || !compareLeft || !compareRight || compareLeft === compareRight">Comparar PDF</button></div>
+              </form>
+            }
+          </div>
+          <footer class="sheet-foot">
+            <button type="button" class="btn secondary" (click)="closeDialog()">Cerrar</button>
+            @if (project()?.canEditDocuments) { <button type="button" class="btn" [disabled]="busy()" (click)="openPlanSection(plan, 'new-version')">Subir nueva versión</button> }
+          </footer>
+        } @else {
+          <div class="sheet-body">
+            <p>¿Deseas retirar <strong>{{ plan.name }}</strong> del repositorio?</p>
+            <p class="hint">Se conservarán sus versiones y comentarios en el historial de datos.</p>
+          </div>
+          <footer class="sheet-foot">
+            <button type="button" class="btn secondary" [disabled]="busy()" (click)="closeDialog()">Cancelar</button>
+            <button type="button" class="btn danger-solid" [disabled]="busy()" (click)="deletePlan()">Eliminar</button>
+          </footer>
+        }
+      }
+    </section>
+  </div>
+}
+
+@if (uploadProgress() !== null) {
+  <div class="toast upload" role="status" aria-live="polite">
+    <div class="toast-row"><strong>{{ uploadProgress() === 100 ? 'Guardando archivo…' : 'Subiendo archivo…' }}</strong><span>{{ uploadProgress() }} %</span></div>
+    <small>{{ uploadingFilename() }}</small>
+    <div class="bar" [class.busy]="uploadProgress() === 100" role="progressbar" aria-label="Progreso de envío del archivo" [attr.aria-valuenow]="uploadProgress()" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="uploadProgress()"></i></div>
+    @if (uploadProgress() === 100) { <small>Archivo enviado al servidor. Esperando confirmación del almacenamiento.</small> }
+  </div>
+} @else if (busy() || navigating()) {
+  <div class="toast" role="status"><span class="spinner" aria-hidden="true"></span><span>{{ busy() ? loadingLabel() : 'Abriendo proyecto…' }}</span></div>
+} @else if (error()) {
+  <div class="toast error" role="alert"><app-icon name="circle-alert" [size]="18" /><span>{{ error() }}</span></div>
+} @else if (notice()) {
+  <div class="toast" role="status"><app-icon name="circle-check" [size]="18" /><span>{{ notice() }}</span></div>
+}

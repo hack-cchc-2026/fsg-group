@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+python-multipart>=0.0.20,<1
+pydantic>=2.10,<3
+python-dotenv>=1,<2
+anthropic>=0.125,<1
+pymupdf>=1.25,<2
+numpy>=1.26,<3
+opencv-python>=4.10,<5
+rapidocr-onnxruntime>=1.4.4,<2
+httpx>=0.28,<1
+pytest>=8,<10

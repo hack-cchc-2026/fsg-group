@@ -1,0 +1,92 @@
+{
+  "info": {
+    "name": "PlanHub - Gestión de usuarios",
+    "description": "Inicia sesión como administrador para guardar automáticamente el token y crear usuarios en PlanHub.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Login administrador",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.unset('accessToken');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login exitoso', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code === 200) {",
+              "    const session = pm.response.json();",
+              "    const isAdmin = session.profile?.administrator === true && session.profile?.active === true;",
+              "    const validToken = session.tokenType === 'Bearer' && typeof session.accessToken === 'string' && session.accessToken.length > 0;",
+              "    pm.test('Cuenta administradora activa', function () { pm.expect(isAdmin).to.be.true; });",
+              "    pm.test('Token Bearer recibido', function () { pm.expect(validToken).to.be.true; });",
+              "    if (isAdmin && validToken) {",
+              "        pm.collectionVariables.set('accessToken', session.accessToken);",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"identifier\": \"admin2\",\n  \"password\": \"TU_CONTRASEÑA_ADMIN\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      }
+    },
+    {
+      "name": "Consultar mi perfil",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/users/me"
+      }
+    },
+    {
+      "name": "Crear usuario",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"usuario01\",\n  \"email\": \"TU_CORREO_REAL\",\n  \"password\": \"TU_CONTRASEÑA_USUARIO\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/users"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Usuario creado', function () { pm.response.to.have.status(201); });"]
+          }
+        }
+      ]
+    }
+  ]
+}
